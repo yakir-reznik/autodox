@@ -62,6 +62,21 @@ export default defineEventHandler(async (event) => {
 		});
 	}
 
+	const form = await db.query.formsTable.findFirst({
+		where: eq(formsTable.id, submission.formId),
+	});
+
+	if (!form) {
+		throw createError({ statusCode: 404, message: "Form not found" });
+	}
+
+	if (form.status !== "published") {
+		throw createError({ statusCode: 400, message: "Form is not published" });
+	}
+
+	const { allowPdfDownload, password } = resolveFormSettings(form, submission);
+	requireFormPasswordVerified(event, form.id, password, token);
+
 	// Update submission with data and lock it
 	const now = new Date();
 	await db
@@ -84,14 +99,6 @@ export default defineEventHandler(async (event) => {
 		.catch((error) => {
 			console.error(`[Webhook] Delivery failed for submission ${submission.id}:`, error);
 		});
-
-	const form = await db.query.formsTable.findFirst({
-		where: eq(formsTable.id, submission.formId),
-	});
-
-	const { allowPdfDownload } = form
-		? resolveFormSettings(form, submission)
-		: { allowPdfDownload: false };
 
 	return {
 		success: true,

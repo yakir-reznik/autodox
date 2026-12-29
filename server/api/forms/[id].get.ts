@@ -79,6 +79,10 @@ export default defineEventHandler(async (event) => {
 		});
 	}
 
+	if (form.status !== "published") {
+		return { id: form.id, status: form.status };
+	}
+
 	const submission = token
 		? await db.query.submissionsTable.findFirst({
 				where: and(eq(submissionsTable.token, token), eq(submissionsTable.formId, id)),
@@ -119,11 +123,7 @@ export default defineEventHandler(async (event) => {
 	const { password: effectivePassword } = resolveFormSettings(form, submission);
 	const hasPassword = !!effectivePassword;
 
-	const cookieName = token ? `form_pwd_${token}` : `form_pwd_${id}`;
-	const verifiedCookie = getCookie(event, cookieName);
-	const isPasswordVerified = verifiedCookie === "verified";
-
-	if (hasPassword && !isPasswordVerified) {
+	if (!isFormPasswordVerified(event, id, effectivePassword, token)) {
 		return {
 			id: form.id,
 			title: form.title,

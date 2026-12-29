@@ -66,6 +66,13 @@ export default defineEventHandler(async (event) => {
 			throw createError({ statusCode: 403, message: "This submission link has expired" });
 		}
 
+		requireFormPasswordVerified(
+			event,
+			formId,
+			resolveFormSettings(form, submission).password,
+			token,
+		);
+
 		// Update existing submission
 		await db
 			.update(submissionsTable)
@@ -108,6 +115,8 @@ export default defineEventHandler(async (event) => {
 			message: "טופס זה דורש קישור אישי לשליחה",
 		});
 	}
+
+	requireFormPasswordVerified(event, formId, form.password);
 
 	// Create new public submission
 	const newToken = generateToken();

@@ -1,6 +1,6 @@
 import { db } from "~~/server/db";
 import { formsTable, submissionsTable } from "~~/server/db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { isSubmissionExpired } from "~~/server/utils/submissionExpiry";
 
 export default defineEventHandler(async (event) => {
@@ -39,16 +39,14 @@ export default defineEventHandler(async (event) => {
 
 	if (token) {
 		submission = await db.query.submissionsTable.findFirst({
-			where: eq(submissionsTable.token, token),
+			where: and(eq(submissionsTable.token, token), eq(submissionsTable.formId, id)),
 		});
 
-		if (submission && submission.formId === id) {
-			if (isSubmissionExpired(submission)) {
-				throw createError({
-					statusCode: 410,
-					message: "Submission link has expired",
-				});
-			}
+		if (submission && isSubmissionExpired(submission)) {
+			throw createError({
+				statusCode: 410,
+				message: "Submission link has expired",
+			});
 		}
 	}
 
@@ -71,15 +69,7 @@ export default defineEventHandler(async (event) => {
 		});
 	}
 
-	// Set verification cookie
-	const cookieName = token ? `form_pwd_${token}` : `form_pwd_${id}`;
-	setCookie(event, cookieName, "verified", {
-		httpOnly: true,
-		secure: process.env.NODE_ENV === "production",
-		sameSite: "lax",
-		maxAge: 60 * 60 * 24, // 24 hours
-		path: "/",
-	});
+	setFormPasswordVerified(event, id, password, token);
 
 	return {
 		success: true,
