@@ -33,7 +33,7 @@ export default defineOAuthGoogleEventHandler({
 			const result = await db.insert(usersTable).values({
 				email,
 				name,
-				role: "admin",
+				role: "user",
 				googleId: user.sub,
 				apiKey,
 			});

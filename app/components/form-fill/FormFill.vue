@@ -54,6 +54,7 @@ const {
   refresh: refreshForm,
 } = await useFetch<FormResponse>(`/api/forms/${props.formId}`, {
   query: {
+    fill: true,
     ...(props.token && { token: props.token }),
   },
 });
