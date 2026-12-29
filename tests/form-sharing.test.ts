@@ -5,8 +5,6 @@ let adminCookie: string
 let userCookie: string
 let user2Cookie: string
 
-let user2Id: number
-
 // All test forms cleaned up in afterAll
 const createdFormIds: number[] = []
 
@@ -16,15 +14,6 @@ beforeAll(async () => {
 		login(USER.email, USER.password),
 		login(USER2.email, USER2.password),
 	])
-
-	// Resolve user2's id via user search (admin searches for them)
-	const results = await api<Array<{ id: number; email: string }>>(
-		"/api/users/search?q=vitest-user2",
-		adminCookie,
-	)
-	const found = results.find((u) => u.email === USER2.email)
-	if (!found) throw new Error("vitest-user2 not found — did you run the setup commands?")
-	user2Id = found.id
 })
 
 afterAll(async () => {
@@ -48,29 +37,33 @@ async function createShare(
 	formId: number,
 	ownerCookie: string,
 	options: {
-		granteeUserId: number
+		granteeEmail: string
 		canViewSubmissions?: boolean
 		canCreateSubmissions?: boolean
 		canManageSubmissions?: boolean
 		canEditForm?: boolean
 	},
 ) {
-	return api<{ id: number; granteeUserId: number; permissions: Record<string, boolean> }>(
-		`/api/forms/${formId}/shares`,
-		ownerCookie,
-		{
-			method: "POST",
-			json: {
-				granteeUserId: options.granteeUserId,
-				permissions: {
-					canViewSubmissions: options.canViewSubmissions ?? false,
-					canCreateSubmissions: options.canCreateSubmissions ?? false,
-					canManageSubmissions: options.canManageSubmissions ?? false,
-					canEditForm: options.canEditForm ?? false,
-				},
+	await api(`/api/forms/${formId}/shares`, ownerCookie, {
+		method: "POST",
+		json: {
+			granteeEmail: options.granteeEmail,
+			permissions: {
+				canViewSubmissions: options.canViewSubmissions ?? false,
+				canCreateSubmissions: options.canCreateSubmissions ?? false,
+				canManageSubmissions: options.canManageSubmissions ?? false,
+				canEditForm: options.canEditForm ?? false,
 			},
 		},
-	)
+	})
+
+	// The create response is deliberately generic, so read the share back from the list
+	const shares = await api<
+		Array<{ id: number; granteeEmail: string; permissions: Record<string, boolean> }>
+	>(`/api/forms/${formId}/shares`, ownerCookie)
+	const share = shares.find((s) => s.granteeEmail === options.granteeEmail)
+	if (!share) throw new Error(`Share for ${options.granteeEmail} was not created`)
+	return share
 }
 
 describe("Form sharing — share CRUD", () => {
@@ -83,21 +76,21 @@ describe("Form sharing — share CRUD", () => {
 
 	it("owner can create a share", async () => {
 		const share = await createShare(formId, userCookie, {
-			granteeUserId: user2Id,
+			granteeEmail: USER2.email,
 			canViewSubmissions: true,
 		})
 		expect(share.id).toBeTypeOf("number")
-		expect(share.granteeUserId).toBe(user2Id)
+		expect(share.granteeEmail).toBe(USER2.email)
 		expect(share.permissions.canViewSubmissions).toBe(true)
 		expect(share.permissions.canEditForm).toBe(false)
 	})
 
-	it("creating a duplicate share → 409", async () => {
+	it("creating a duplicate share succeeds without adding or changing a share", async () => {
 		// Share already exists from the previous test
 		const res = await apiRequest(`/api/forms/${formId}/shares`, userCookie, {
 			method: "POST",
 			json: {
-				granteeUserId: user2Id,
+				granteeEmail: USER2.email,
 				permissions: {
 					canViewSubmissions: false,
 					canCreateSubmissions: false,
@@ -106,12 +99,19 @@ describe("Form sharing — share CRUD", () => {
 				},
 			},
 		})
-		expect(res.status).toBe(409)
+		expect(res.status).toBe(200)
+
+		const shares = await api<Array<{ permissions: Record<string, boolean> }>>(
+			`/api/forms/${formId}/shares`,
+			userCookie,
+		)
+		expect(shares).toHaveLength(1)
+		expect(shares[0]?.permissions.canViewSubmissions).toBe(true)
 	})
 
 	it("owner can list shares", async () => {
-		const shares = await api<Array<{ granteeUserId: number }>>(`/api/forms/${formId}/shares`, userCookie)
-		const match = shares.find((s) => s.granteeUserId === user2Id)
+		const shares = await api<Array<{ granteeEmail: string }>>(`/api/forms/${formId}/shares`, userCookie)
+		const match = shares.find((s) => s.granteeEmail === USER2.email)
 		expect(match).toBeDefined()
 	})
 
@@ -160,15 +160,10 @@ describe("Form sharing — validation rules", () => {
 	})
 
 	it("cannot share with the form owner themselves → 400", async () => {
-		// user is the owner of formId; try to share with themselves
-		// First we need user's own ID — get from session
-		const session = await api<{ user: { id: number } }>("/api/auth/session", userCookie)
-		const userId = session.user.id
-
 		const res = await apiRequest(`/api/forms/${formId}/shares`, userCookie, {
 			method: "POST",
 			json: {
-				granteeUserId: userId,
+				granteeEmail: USER.email,
 				permissions: {
 					canViewSubmissions: true,
 					canCreateSubmissions: false,
@@ -184,7 +179,7 @@ describe("Form sharing — validation rules", () => {
 		const res = await apiRequest(`/api/forms/${formId}/shares`, user2Cookie, {
 			method: "POST",
 			json: {
-				granteeUserId: user2Id,
+				granteeEmail: USER2.email,
 				permissions: {
 					canViewSubmissions: true,
 					canCreateSubmissions: false,
@@ -217,7 +212,7 @@ describe("Form sharing — permission enforcement for grantee", () => {
 
 		// Share with user2: view only (no edit_form, no manage_shares)
 		const share = await createShare(formId, userCookie, {
-			granteeUserId: user2Id,
+			granteeEmail: USER2.email,
 			canViewSubmissions: true,
 			canEditForm: false,
 		})

@@ -1,4 +1,5 @@
-import { formSharesTable } from "~~/server/db/schema";
+import { eq } from "drizzle-orm";
+import { formSharesTable, usersTable } from "~~/server/db/schema";
 import { requireFormPermission } from "~~/server/utils/authorization";
 import type { FormSharePermissions } from "~~/app/types/form-builder";
 import { db } from "~~/server/db";
@@ -14,7 +15,7 @@ function shareResponse(email: string) {
 
 export default defineEventHandler(async (event) => {
 	const formId = Number(getRouterParam(event, "id"));
-	const { session } = await requireFormPermission(event, formId, "manage_shares");
+	const { session, form } = await requireFormPermission(event, formId, "manage_shares");
 
 	const body = await readBody<{ granteeEmail: string; permissions: FormSharePermissions }>(
 		event,
@@ -26,6 +27,14 @@ export default defineEventHandler(async (event) => {
 			statusCode: 400,
 			message: "כתובת אימייל והרשאות הן שדות חובה",
 		});
+	}
+
+	const owner = await db.query.usersTable.findFirst({
+		where: eq(usersTable.id, form.createdBy),
+		columns: { email: true },
+	});
+	if (owner?.email?.toLowerCase() === granteeEmail) {
+		throw createError({ statusCode: 400, message: "לא ניתן לשתף את הטופס עם הבעלים שלו" });
 	}
 
 	try {

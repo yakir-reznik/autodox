@@ -25,7 +25,11 @@ afterAll(async () => {
 	)
 })
 
-async function createLockedSubmission(cookie: string, apiKey: string): Promise<{ formId: number; token: string }> {
+async function createLockedSubmission(
+	cookie: string,
+	apiKey: string,
+	allowPdfDownload = true,
+): Promise<{ formId: number; token: string }> {
 	const form = await api<{ id: number }>("/api/forms", cookie, {
 		method: "POST",
 		json: { title: "[VITEST] pdf test form", description: "vitest pdf test" },
@@ -34,7 +38,7 @@ async function createLockedSubmission(cookie: string, apiKey: string): Promise<{
 
 	await api(`/api/forms/${form.id}`, cookie, {
 		method: "PATCH",
-		json: { status: "published" },
+		json: { status: "published", allowPdfDownload },
 	})
 
 	const linkResult = await api<{ token: string }>(`/api/forms/${form.id}/create-submission-link`, "", {
@@ -54,11 +58,11 @@ async function createLockedSubmission(cookie: string, apiKey: string): Promise<{
 }
 
 describe("PDF download", () => {
-	describe("Auth guards", () => {
+	describe("Auth guards when allowPdfDownload is off", () => {
 		let token: string
 
 		beforeAll(async () => {
-			const result = await createLockedSubmission(adminCookie, adminApiKey)
+			const result = await createLockedSubmission(adminCookie, adminApiKey, false)
 			token = result.token
 		})
 
@@ -71,6 +75,15 @@ describe("PDF download", () => {
 			const res = await apiRequest(`/api/submissions/${token}/download-pdf`, userCookie)
 			expect(res.status).toBe(403)
 		})
+	})
+
+	describe("When allowPdfDownload is on", () => {
+		it("unauthenticated request with the submission token → 200", async () => {
+			const { token } = await createLockedSubmission(adminCookie, adminApiKey)
+			const res = await unauthRequest(`/api/submissions/${token}/download-pdf`)
+			expect(res.status).toBe(200)
+			expect(res.headers.get("content-type")).toBe("application/pdf")
+		}, 30_000)
 	})
 
 	describe("PDF generation smoke test", () => {

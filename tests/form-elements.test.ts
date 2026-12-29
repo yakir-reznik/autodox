@@ -4,7 +4,6 @@ import { login, api, apiRequest, unauthRequest, ADMIN, USER, USER2 } from "./hel
 let adminCookie: string
 let userCookie: string
 let user2Cookie: string
-let user2Id: number
 
 const createdFormIds: number[] = []
 
@@ -14,14 +13,6 @@ beforeAll(async () => {
 		login(USER.email, USER.password),
 		login(USER2.email, USER2.password),
 	])
-
-	const results = await api<Array<{ id: number; email: string }>>(
-		"/api/users/search?q=vitest-user2",
-		adminCookie,
-	)
-	const found = results.find((u) => u.email === USER2.email)
-	if (!found) throw new Error("vitest-user2 not found — did you run the setup commands?")
-	user2Id = found.id
 })
 
 afterAll(async () => {
@@ -190,10 +181,10 @@ describe("Form elements API", () => {
 		})
 
 		it("grantee without canEditForm cannot PUT elements → 403", async () => {
-			const share = await api<{ id: number }>(`/api/forms/${formId}/shares`, userCookie, {
+			await api(`/api/forms/${formId}/shares`, userCookie, {
 				method: "POST",
 				json: {
-					granteeUserId: user2Id,
+					granteeEmail: USER2.email,
 					permissions: {
 						canViewSubmissions: false,
 						canCreateSubmissions: false,
@@ -202,7 +193,8 @@ describe("Form elements API", () => {
 					},
 				},
 			})
-			shareId = share.id
+			const shares = await api<Array<{ id: number }>>(`/api/forms/${formId}/shares`, userCookie)
+			shareId = shares[0]!.id
 
 			const res = await apiRequest(`/api/forms/${formId}/elements`, user2Cookie, {
 				method: "PUT",

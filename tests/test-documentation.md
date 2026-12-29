@@ -61,7 +61,7 @@ Some tests also `PATCH` form titles in-place, but those forms are still cleaned 
 
 ### `form-sharing.test.ts`
 - **Share CRUD**: owner creates, lists, updates, and deletes shares
-- **Validation**: duplicate share → 409; share with self → 400; non-owner managing shares → 403; unauthenticated → 401
+- **Validation**: duplicate share → 200 with the existing share unchanged; share with self → 400; non-owner managing shares → 403; unauthenticated → 401
 - **Grantee enforcement**: shared form appears in grantee's list with correct permissions; without `edit_form` → PATCH 403; after upgrade → PATCH 200; delete and manage-shares always 403 for grantee
 - **Revocation**: after share deleted, form disappears from grantee's list and GET → 403
 - **Admin bypass**: admin can GET, PATCH, and list shares on any form without a share record
