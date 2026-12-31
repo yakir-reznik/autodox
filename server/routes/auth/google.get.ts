@@ -9,7 +9,6 @@ export default defineOAuthGoogleEventHandler({
 	},
 	async onSuccess(event, { user }) {
 		const email = user.email;
-		const name = user.name || user.email.split("@")[0];
 
 		if (!email) {
 			throw createError({
@@ -17,6 +16,15 @@ export default defineOAuthGoogleEventHandler({
 				statusMessage: "Google account has no email",
 			});
 		}
+
+		if (!user.email_verified) {
+			throw createError({
+				statusCode: 403,
+				statusMessage: "Google account email is not verified",
+			});
+		}
+
+		const name = user.name || email.split("@")[0];
 
 		// Check if user exists by email
 		const existingUsers = await db
@@ -46,12 +54,13 @@ export default defineOAuthGoogleEventHandler({
 
 			dbUser = newUsers[0];
 		} else {
-			// Existing user: update lastLoginAt, set googleId if missing
+			// Signup doesn't verify emails, so a password set before Google was linked
+			// may belong to someone else and is cleared
 			await db
 				.update(usersTable)
 				.set({
 					lastLoginAt: new Date(),
-					...(dbUser.googleId ? {} : { googleId: user.sub }),
+					...(dbUser.googleId ? {} : { googleId: user.sub, password: null }),
 				})
 				.where(eq(usersTable.id, dbUser.id));
 		}

@@ -2,6 +2,7 @@ import { db } from "~~/server/db";
 import { formsTable, formElementsTable } from "~~/server/db/schema";
 import { eq, asc } from "drizzle-orm";
 import { requireFormPermission } from "~~/server/utils/authorization";
+import { remapConditionSources } from "~~/server/utils/formUploadJson";
 
 export default defineEventHandler(async (event) => {
 	const id = Number(getRouterParam(event, "id"));
@@ -10,11 +11,12 @@ export default defineEventHandler(async (event) => {
 		throw createError({ statusCode: 400, message: "Invalid form ID" });
 	}
 
-	const { session } = await requireFormPermission(event, id, "view");
+	const { session, permissions } = await requireFormPermission(event, id, "view");
 
 	const sourceForm = await db.query.formsTable.findFirst({
 		where: eq(formsTable.id, id),
 		with: {
+			folder: true,
 			elements: {
 				where: eq(formElementsTable.isDeleted, false),
 				orderBy: [asc(formElementsTable.position)],
@@ -26,58 +28,50 @@ export default defineEventHandler(async (event) => {
 		throw createError({ statusCode: 404, message: "Form not found" });
 	}
 
-	// Create the duplicated form
-	const result = await db.insert(formsTable).values({
-		title: `${sourceForm.title} (העתק)`,
-		description: sourceForm.description,
-		folderId: sourceForm.folderId,
-		status: "draft",
-		theme: sourceForm.theme,
-		webhookUrl: sourceForm.webhookUrl,
-		webhookIncludePdf: sourceForm.webhookIncludePdf,
-		allowPdfDownload: sourceForm.allowPdfDownload,
-		allowPublicSubmissions: sourceForm.allowPublicSubmissions,
-		createdBy: session.user.id,
-	});
+	const isAdmin = session.user.roles.includes("admin");
+	const canUseFolder = isAdmin || sourceForm.folder?.createdBy === session.user.id;
 
-	const newFormId = result[0].insertId;
+	return db.transaction(async (tx) => {
+		const [{ insertId: newFormId }] = await tx.insert(formsTable).values({
+			title: `${sourceForm.title} (העתק)`,
+			description: sourceForm.description,
+			folderId: canUseFolder ? sourceForm.folderId : null,
+			status: "draft",
+			theme: sourceForm.theme,
+			webhookUrl: sourceForm.webhookUrl,
+			webhookIncludePdf: sourceForm.webhookIncludePdf,
+			allowPdfDownload: sourceForm.allowPdfDownload,
+			// The copy's owner can read its password, so only copy it for users who can already see it
+			password: permissions.has("edit_form") ? sourceForm.password : null,
+			allowPublicSubmissions: sourceForm.allowPublicSubmissions,
+			createdBy: session.user.id,
+		});
 
-	// Copy elements in two passes to correctly remap parentId references
-	// regardless of the order elements appear relative to their parents.
-	if (sourceForm.elements.length > 0) {
-		const oldIdToNewId = new Map<number, number>();
-
-		// Pass 1: insert all elements without parentId
+		// Pass 1: insert all elements so every old ID has a new one
+		const oldIdToNewId = new Map<string, number>();
 		for (const element of sourceForm.elements) {
-			const insertResult = await db.insert(formElementsTable).values({
+			const [{ insertId }] = await tx.insert(formElementsTable).values({
 				formId: newFormId,
 				type: element.type,
 				position: element.position,
-				parentId: null,
 				name: element.name,
 				config: element.config,
-				isDeleted: false,
+				isRequired: element.isRequired,
 			});
-
-			oldIdToNewId.set(element.id, insertResult[0].insertId);
+			oldIdToNewId.set(String(element.id), insertId);
 		}
 
-		// Pass 2: update parentId references using the remapped IDs
+		// Pass 2: point parents and condition sources at the new IDs
 		for (const element of sourceForm.elements) {
-			if (element.parentId !== null) {
-				const newId = oldIdToNewId.get(element.id)!;
-				const newParentId = oldIdToNewId.get(element.parentId) ?? null;
-				await db
-					.update(formElementsTable)
-					.set({ parentId: newParentId })
-					.where(eq(formElementsTable.id, newId));
-			}
+			await tx
+				.update(formElementsTable)
+				.set({
+					parentId: oldIdToNewId.get(String(element.parentId)) ?? null,
+					config: remapConditionSources(element.config, oldIdToNewId),
+				})
+				.where(eq(formElementsTable.id, oldIdToNewId.get(String(element.id))!));
 		}
-	}
 
-	const newForm = await db.query.formsTable.findFirst({
-		where: eq(formsTable.id, newFormId),
+		return tx.query.formsTable.findFirst({ where: eq(formsTable.id, newFormId) });
 	});
-
-	return newForm;
 });

@@ -15,10 +15,17 @@ export default defineEventHandler(async (event) => {
 	const body = await readBody(event);
 	const { token, password } = body;
 
-	if (!password) {
+	if (!password || typeof password !== "string") {
 		throw createError({
 			statusCode: 400,
 			message: "Password is required",
+		});
+	}
+
+	if (token && typeof token !== "string") {
+		throw createError({
+			statusCode: 400,
+			message: "Invalid submission token",
 		});
 	}
 

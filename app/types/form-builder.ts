@@ -78,22 +78,6 @@ export interface Folder {
 }
 
 // API types
-export interface CreateFormRequest {
-	title: string;
-	description?: string;
-	createdBy: number;
-	folderId?: number | null;
-}
-
-export interface UpdateFormRequest {
-	title?: string;
-	description?: string;
-	status?: FormStatus;
-	theme?: FormTheme;
-	updatedBy?: number;
-	folderId?: number | null;
-}
-
 export interface SaveElementsRequest {
 	elements: Array<{
 		id?: number | null;
@@ -173,11 +157,6 @@ export interface UploadResponse {
 		url: string; // Public URL for immediate use
 		uploadedAt: string;
 	};
-}
-
-export interface UploadErrorResponse {
-	statusCode: number;
-	message: string;
 }
 
 // History snapshot for undo/redo

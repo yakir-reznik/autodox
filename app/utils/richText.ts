@@ -18,44 +18,56 @@ const allowedTags = new Set([
 
 const voidTags = new Set(["br"]);
 
-function getSafeHref(attrs: string): string | null {
-	const match = attrs.match(/\shref=(["'])(.*?)\1/i);
-	if (!match?.[2]) return null;
+const tagAliases: Record<string, string> = { b: "strong", i: "em" };
 
-	const href = match[2].trim();
-	if (/^(https?:|mailto:|tel:)/i.test(href)) return href;
+// Matches every character of the input as one of: comment, script/style block, tag, text or a stray "<"
+const TOKEN_REGEX =
+	/<!--[\s\S]*?(?:-->|$)|<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)|<[!?][^<>]*>|<(\/?)([a-z0-9][a-z0-9:-]*)((?:"[^"]*"|'[^']*'|[^"'<>])*)>|[^<]+|</gi;
+
+const ATTRIBUTE_REGEX = /([^\s"'<>\/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+
+function getSafeHref(attrs: string): string | null {
+	for (const [, name, doubleQuoted, singleQuoted] of attrs.matchAll(ATTRIBUTE_REGEX)) {
+		if (name!.toLowerCase() !== "href") continue;
+
+		// The scheme must appear literally, so entity-encoded schemes are rejected
+		const href = (doubleQuoted ?? singleQuoted ?? "").trim();
+		return /^(https?:|mailto:|tel:)/i.test(href) ? href : null;
+	}
 	return null;
 }
 
+function escapeAngleBrackets(value: string): string {
+	return value.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+// The value comes from HTML source, so existing entities are kept as they are
 function escapeAttribute(value: string): string {
-	return value
-		.replace(/&/g, "&amp;")
-		.replace(/"/g, "&quot;")
-		.replace(/</g, "&lt;")
-		.replace(/>/g, "&gt;");
+	return escapeAngleBrackets(value)
+		.replace(/&(?!(?:#\d+|#x[\da-f]+|[a-z][\da-z]*);)/gi, "&amp;")
+		.replace(/"/g, "&quot;");
+}
+
+function rebuildTag(rawTag: string, isClosing: boolean, attrs: string): string {
+	const tag = rawTag.toLowerCase();
+	if (!allowedTags.has(tag)) return "";
+
+	const outputTag = tagAliases[tag] ?? tag;
+	if (isClosing) return voidTags.has(tag) ? "" : `</${outputTag}>`;
+
+	const href = tag === "a" ? getSafeHref(attrs) : null;
+	if (href) {
+		return `<a href="${escapeAttribute(href)}" target="_blank" rel="noopener noreferrer" class="text-primary underline">`;
+	}
+	return `<${outputTag}>`;
 }
 
 export function sanitizeRichTextHtml(html: string): string {
 	return html
-		.replace(/<!--[\s\S]*?-->/g, "")
-		.replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
-		.replace(/<style[\s\S]*?>[\s\S]*?<\/style>/gi, "")
-		.replace(/<(\/?)([a-zA-Z0-9]+)([^>]*)>/g, (match, closing, rawTag, attrs) => {
-			const tag = rawTag.toLowerCase();
-			if (!allowedTags.has(tag)) return "";
-
-			if (closing) {
-				return voidTags.has(tag) ? "" : `</${tag === "b" ? "strong" : tag === "i" ? "em" : tag}>`;
-			}
-
-			if (tag === "a") {
-				const href = getSafeHref(attrs);
-				if (!href) return "<a>";
-				return `<a href="${escapeAttribute(href)}" target="_blank" rel="noopener noreferrer" class="text-primary underline">`;
-			}
-
-			const normalizedTag = tag === "b" ? "strong" : tag === "i" ? "em" : tag;
-			return voidTags.has(normalizedTag) ? `<${normalizedTag}>` : `<${normalizedTag}>`;
+		.replace(TOKEN_REGEX, (token, _rawBlock, closing, rawTag, attrs) => {
+			if (rawTag) return rebuildTag(rawTag, closing === "/", attrs);
+			const isDropped = /^<[!?]|^<(script|style)\b/i.test(token);
+			return isDropped ? "" : escapeAngleBrackets(token);
 		})
 		.trim();
 }

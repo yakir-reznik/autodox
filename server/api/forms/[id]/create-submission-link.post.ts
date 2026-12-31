@@ -1,28 +1,11 @@
-import { createHash, randomBytes } from "crypto";
 import { db } from "~~/server/db";
 import { submissionsTable } from "~~/server/db/schema";
 import { requireApiKeyFormPermission } from "~~/server/utils/authorization";
+import { generateSubmissionToken } from "~~/server/utils/submissions";
+import { assertSafeWebhookUrl } from "~~/server/utils/webhookUrl";
 
 const TTL_DAYS = 14;
 const TTL_MS = TTL_DAYS * 24 * 60 * 60 * 1000;
-
-function generateToken(): string {
-	const timestamp = Date.now().toString();
-	const random = randomBytes(16).toString("hex");
-	return createHash("sha256")
-		.update(`${timestamp}-${random}`)
-		.digest("hex")
-		.substring(0, 32);
-}
-
-function validateWebhookUrl(url: string): boolean {
-	try {
-		new URL(url);
-		return true;
-	} catch {
-		return false;
-	}
-}
 
 export default defineEventHandler(async (event) => {
 	const formId = Number(getRouterParam(event, "id"));
@@ -50,13 +33,11 @@ export default defineEventHandler(async (event) => {
 
 	let webhookUrl: string | null = null;
 	if (body?.webhook_url) {
-		if (!validateWebhookUrl(body.webhook_url)) {
-			throw createError({ statusCode: 400, message: "Invalid webhook URL format" });
-		}
+		await assertSafeWebhookUrl(body.webhook_url);
 		webhookUrl = body.webhook_url;
 	}
 
-	const token = generateToken();
+	const token = generateSubmissionToken();
 	const expiresAt = new Date(Date.now() + TTL_MS);
 
 	await db.insert(submissionsTable).values({

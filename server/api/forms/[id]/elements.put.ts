@@ -1,7 +1,9 @@
 import { db } from "~~/server/db";
-import { formElementsTable } from "~~/server/db/schema";
+import { formElementsTable, formsTable } from "~~/server/db/schema";
 import { eq, and, inArray } from "drizzle-orm";
 import { requireFormPermission } from "~~/server/utils/authorization";
+import { remapConditionSources } from "~~/server/utils/formUploadJson";
+import type { SaveElementsRequest } from "~~/app/types/form-builder";
 import {
 	findDuplicateNameGroups,
 	type ElementForValidation,
@@ -48,111 +50,94 @@ export default defineEventHandler(async (event) => {
 		});
 	}
 
-	// Get existing element IDs for this form
-	const existingElements = await db.query.formElementsTable.findMany({
-		where: and(eq(formElementsTable.formId, formId), eq(formElementsTable.isDeleted, false)),
-	});
-	const existingIds = new Set(existingElements.map((el) => el.id));
+	return db.transaction(async (tx) => {
+		// Serialize concurrent saves of the same form
+		await tx.select({ id: formsTable.id }).from(formsTable).where(eq(formsTable.id, formId)).for("update");
 
-	// Track mapping from tempId to real ID
-	const idMapping: Record<string, number> = {};
+		// Includes soft-deleted rows: undo after a save re-sends their ids to restore them
+		const formElements = await tx
+			.select({ id: formElementsTable.id, isDeleted: formElementsTable.isDeleted })
+			.from(formElementsTable)
+			.where(eq(formElementsTable.formId, formId));
+		const ownedIds = new Set(formElements.map((el) => el.id));
+		const receivedIds = new Set<number>(elements.filter(hasRealId).map((el) => el.id));
 
-	// Separate elements into updates and inserts
-	const toUpdate: typeof elements = [];
-	const toInsert: typeof elements = [];
-	const receivedIds = new Set<number>();
-
-	for (const element of elements) {
-		if (element.id && typeof element.id === "number") {
-			receivedIds.add(element.id);
-			toUpdate.push(element);
-		} else {
-			toInsert.push(element);
+		if ([...receivedIds].some((id) => !ownedIds.has(id))) {
+			throw createError({ statusCode: 400, message: "Element does not belong to this form" });
 		}
-	}
-
-	// Mark removed elements as deleted (soft delete)
-	const idsToDelete = [...existingIds].filter((id) => !receivedIds.has(id));
-	if (idsToDelete.length > 0) {
-		await db
-			.update(formElementsTable)
-			.set({ isDeleted: true })
-			.where(
-				and(
-					eq(formElementsTable.formId, formId),
-					inArray(formElementsTable.id, idsToDelete),
-				),
-			);
-	}
-
-	// First pass: Insert new elements (without parentId references to other new elements)
-	// We need to handle parent references that point to tempIds
-	const tempIdToElement = new Map<string, (typeof elements)[0]>();
-	for (const element of toInsert) {
-		if (element.tempId) {
-			tempIdToElement.set(element.tempId, element);
+		if (elements.some((el) => typeof el.parentId === "number" && !receivedIds.has(el.parentId))) {
+			throw createError({ statusCode: 400, message: "Parent element is not part of this form" });
 		}
-	}
 
-	// Insert elements that have no parent or have a numeric parent (existing element)
-	const insertedElements: Array<{ tempId: string; id: number }> = [];
+		const idsToDelete = formElements
+			.filter((el) => !el.isDeleted && !receivedIds.has(el.id))
+			.map((el) => el.id);
+		if (idsToDelete.length > 0) {
+			await tx
+				.update(formElementsTable)
+				.set({ isDeleted: true })
+				.where(
+					and(eq(formElementsTable.formId, formId), inArray(formElementsTable.id, idsToDelete)),
+				);
+		}
 
-	for (const element of toInsert) {
-		const parentId =
-			element.parentId === null
-				? null
-				: typeof element.parentId === "number"
+		// First pass: insert new elements so every tempId has a real ID
+		const tempIdToId = new Map<string, number>();
+		const savedElements: { id: number; element: (typeof elements)[number] }[] = [];
+
+		for (const element of elements) {
+			if (hasRealId(element)) {
+				savedElements.push({ id: element.id, element });
+				continue;
+			}
+
+			const [{ insertId }] = await tx
+				.insert(formElementsTable)
+				.values({ formId, ...toColumns(element) });
+			savedElements.push({ id: insertId, element });
+			if (element.tempId) tempIdToId.set(element.tempId, insertId);
+		}
+
+		// Second pass: update all elements, resolving parent and condition references
+		for (const { id, element } of savedElements) {
+			const parentId =
+				typeof element.parentId === "number"
 					? element.parentId
-					: idMapping[element.parentId] || null; // Reference to previously inserted element
+					: (tempIdToId.get(element.parentId) ?? null);
 
-		const result = await db.insert(formElementsTable).values({
-			formId,
-			type: element.type,
-			position: element.position,
-			parentId,
-			name: element.name || null,
-			config: element.config,
-			isRequired: element.isRequired || false,
+			await tx
+				.update(formElementsTable)
+				.set({
+					...toColumns(element),
+					parentId,
+					config: remapConditionSources(element.config, tempIdToId),
+					isDeleted: false,
+				})
+				.where(and(eq(formElementsTable.id, id), eq(formElementsTable.formId, formId)));
+		}
+
+		const updatedElements = await tx.query.formElementsTable.findMany({
+			where: and(eq(formElementsTable.formId, formId), eq(formElementsTable.isDeleted, false)),
+			orderBy: (elements, { asc }) => [asc(elements.position)],
 		});
 
-		const insertId = result[0].insertId;
-
-		if (element.tempId) {
-			idMapping[element.tempId] = insertId;
-			insertedElements.push({ tempId: element.tempId, id: insertId });
-		}
-	}
-
-	// Update existing elements
-	for (const element of toUpdate) {
-		const parentId =
-			element.parentId === null
-				? null
-				: typeof element.parentId === "number"
-					? element.parentId
-					: idMapping[element.parentId] || null;
-
-		await db
-			.update(formElementsTable)
-			.set({
-				type: element.type,
-				position: element.position,
-				parentId,
-				name: element.name || null,
-				config: element.config,
-				isRequired: element.isRequired || false,
-			})
-			.where(eq(formElementsTable.id, element.id));
-	}
-
-	// Fetch updated elements
-	const updatedElements = await db.query.formElementsTable.findMany({
-		where: and(eq(formElementsTable.formId, formId), eq(formElementsTable.isDeleted, false)),
-		orderBy: (elements, { asc }) => [asc(elements.position)],
+		return {
+			elements: updatedElements,
+			mapping: Object.fromEntries(tempIdToId),
+		};
 	});
-
-	return {
-		elements: updatedElements,
-		mapping: idMapping,
-	};
 });
+
+function hasRealId(element: { id?: unknown }) {
+	return typeof element.id === "number" && element.id !== 0;
+}
+
+function toColumns(element: SaveElementsRequest["elements"][number]) {
+	return {
+		type: element.type,
+		position: element.position,
+		name: element.name || null,
+		config: element.config,
+		isRequired: element.isRequired || false,
+	};
+}

@@ -119,15 +119,3 @@ export function generateFilePaths(
 		uploadDir,
 	};
 }
-
-/**
- * Sanitizes filename to prevent path traversal
- * Removes dangerous characters and path segments
- */
-export function sanitizeFilename(filename: string): string {
-	return filename
-		.replace(/\.\./g, "") // Remove parent directory references
-		.replace(/[/\\]/g, "") // Remove path separators
-		.replace(/[^\w\s.-]/g, "") // Keep only alphanumeric, spaces, dots, dashes
-		.trim();
-}

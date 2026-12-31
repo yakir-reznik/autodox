@@ -1,3 +1,4 @@
+import { randomBytes } from "crypto";
 import { db } from "~~/server/db";
 import {
 	submissionsTable,
@@ -53,15 +54,18 @@ export type SubmissionData = {
 	}>;
 };
 
+export function generateSubmissionToken(): string {
+	return randomBytes(16).toString("hex");
+}
+
 /**
- * Fetch submission data with related form and form elements
+ * Fetch submission data with related form and form elements, without their passwords
  */
 export async function getSubmissionDataByToken(token: string): Promise<SubmissionData> {
-	const [submission] = await db
-		.select()
-		.from(submissionsTable)
-		.where(eq(submissionsTable.token, token))
-		.limit(1);
+	const submission = await db.query.submissionsTable.findFirst({
+		where: eq(submissionsTable.token, token),
+		columns: { password: false },
+	});
 
 	if (!submission) {
 		throw createError({
@@ -72,6 +76,7 @@ export async function getSubmissionDataByToken(token: string): Promise<Submissio
 
 	const form = await db.query.formsTable.findFirst({
 		where: eq(formsTable.id, submission.formId),
+		columns: { password: false },
 	});
 
 	const formElements = await db.query.formElementsTable.findMany({

@@ -1,14 +1,14 @@
 import { db } from "~~/server/db";
 import { formsTable } from "~~/server/db/schema";
 import { eq } from "drizzle-orm";
-import { requireFormPermission } from "~~/server/utils/authorization";
+import { requireFolderAccess, requireFormPermission } from "~~/server/utils/authorization";
+import { assertSafeWebhookUrl } from "~~/server/utils/webhookUrl";
 
 const ALLOWED_FIELDS = [
 	"title",
 	"description",
 	"status",
 	"theme",
-	"updatedBy",
 	"folderId",
 	"password",
 	"allowPublicSubmissions",
@@ -24,7 +24,7 @@ export default defineEventHandler(async (event) => {
 	}
 
 	// Check user is allowed to edit form
-	await requireFormPermission(event, id, "edit_form");
+	const { session, form: currentForm } = await requireFormPermission(event, id, "edit_form");
 
 	const body = await readBody(event);
 
@@ -37,7 +37,20 @@ export default defineEventHandler(async (event) => {
 		throw createError({ statusCode: 400, message: "No fields to update" });
 	}
 
-	await db.update(formsTable).set(updates).where(eq(formsTable.id, id));
+	if ("folderId" in updates && updates.folderId !== currentForm.folderId) {
+		const isAdmin = session.user.roles.includes("admin");
+		if (!isAdmin && currentForm.createdBy !== session.user.id) {
+			throw createError({ statusCode: 403, message: "Only the form owner can move it" });
+		}
+		if (updates.folderId !== null) await requireFolderAccess(event, updates.folderId);
+	}
+
+	if (updates.webhookUrl) await assertSafeWebhookUrl(updates.webhookUrl);
+
+	await db
+		.update(formsTable)
+		.set({ ...updates, updatedBy: session.user.id })
+		.where(eq(formsTable.id, id));
 
 	const form = await db.query.formsTable.findFirst({
 		where: eq(formsTable.id, id),

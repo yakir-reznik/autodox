@@ -1,18 +1,9 @@
-import { createHash, randomBytes } from "crypto";
 import { eq } from "drizzle-orm";
 import { db } from "~~/server/db";
 import { formsTable, submissionsTable } from "~~/server/db/schema";
 import { deliverWebhook } from "~~/server/utils/webhookDelivery";
 import { isSubmissionExpired } from "~~/server/utils/submissionExpiry";
-
-function generateToken(): string {
-	const timestamp = Date.now().toString();
-	const random = randomBytes(16).toString("hex");
-	return createHash("sha256")
-		.update(`${timestamp}-${random}`)
-		.digest("hex")
-		.substring(0, 32);
-}
+import { generateSubmissionToken } from "~~/server/utils/submissions";
 
 export default defineEventHandler(async (event) => {
 	const formId = Number(getRouterParam(event, "id"));
@@ -25,6 +16,10 @@ export default defineEventHandler(async (event) => {
 
 	if (!submissionData || typeof submissionData !== "object") {
 		throw createError({ statusCode: 400, message: "Submission data is required" });
+	}
+
+	if (token && typeof token !== "string") {
+		throw createError({ statusCode: 400, message: "Invalid submission token" });
 	}
 
 	// Get form to check settings
@@ -60,6 +55,10 @@ export default defineEventHandler(async (event) => {
 
 		if (submission.status === "locked") {
 			throw createError({ statusCode: 403, message: "This submission is locked and cannot be modified" });
+		}
+
+		if (submission.isArchived) {
+			throw createError({ statusCode: 403, message: "Submission is archived" });
 		}
 
 		if (isSubmissionExpired(submission, now)) {
@@ -119,7 +118,7 @@ export default defineEventHandler(async (event) => {
 	requireFormPasswordVerified(event, formId, form.password);
 
 	// Create new public submission
-	const newToken = generateToken();
+	const newToken = generateSubmissionToken();
 	const { webhookUrl, webhookIncludePdf, allowPdfDownload } = resolveFormSettings(form);
 
 	const [insertResult] = await db.insert(submissionsTable).values({

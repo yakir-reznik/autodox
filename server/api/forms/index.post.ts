@@ -1,6 +1,6 @@
 import { db } from "~~/server/db";
 import { formsTable } from "~~/server/db/schema";
-import { requireRoles } from "~~/server/utils/authorization";
+import { requireFolderAccess, requireRoles } from "~~/server/utils/authorization";
 
 export default defineEventHandler(async (event) => {
 	const session = await requireRoles(event, ["user"]);
@@ -12,6 +12,8 @@ export default defineEventHandler(async (event) => {
 			message: "Title is required",
 		});
 	}
+
+	if (body.folderId) await requireFolderAccess(event, body.folderId);
 
 	const result = await db.insert(formsTable).values({
 		title: body.title,

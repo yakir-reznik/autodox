@@ -38,12 +38,3 @@ export async function queuePDFGeneration(token: string): Promise<Buffer> {
     inFlightRequests.delete(token);
   }
 }
-
-export function getQueueStats() {
-  return {
-    pending: pdfQueue.pending,
-    size: pdfQueue.size,
-    concurrency: PDF_CONCURRENCY,
-    inFlight: inFlightRequests.size,
-  };
-}

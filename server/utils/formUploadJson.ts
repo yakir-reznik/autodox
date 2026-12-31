@@ -64,6 +64,8 @@ export type UploadJsonValidationError = {
 	message: string;
 };
 
+type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
 type NormalizeOptions = {
 	requireTitle?: boolean;
 };
@@ -153,36 +155,66 @@ export async function createFormFromUploadJson(body: UploadFormBody, userId: num
 		throwUploadJsonValidationError([{ path: "title", message: "Title is required" }]);
 	}
 
-	const formResult = await db.insert(formsTable).values({
-		title: body.title,
-		description: body.description || null,
-		status: "draft",
-		createdBy: userId,
+	const { title, description, elements } = body;
+
+	return db.transaction(async (tx) => {
+		const formResult = await tx.insert(formsTable).values({
+			title,
+			description: description || null,
+			status: "draft",
+			createdBy: userId,
+		});
+		const formId = formResult[0].insertId;
+
+		await insertUploadElements(tx, formId, elements);
+
+		return formId;
 	});
-	const formId = formResult[0].insertId;
-
-	await insertUploadElements(formId, body.elements);
-
-	return formId;
 }
 
 export async function replaceFormFromUploadJson(formId: number, body: UploadFormBody) {
-	if (body.title) {
-		await db
-			.update(formsTable)
-			.set({
-				title: body.title,
-				description: body.description || null,
-			})
-			.where(eq(formsTable.id, formId));
-	}
+	await db.transaction(async (tx) => {
+		// Serialize concurrent saves of the same form
+		await tx.select({ id: formsTable.id }).from(formsTable).where(eq(formsTable.id, formId)).for("update");
 
-	await db
-		.update(formElementsTable)
-		.set({ isDeleted: true })
-		.where(eq(formElementsTable.formId, formId));
+		if (body.title) {
+			await tx
+				.update(formsTable)
+				.set({
+					title: body.title,
+					description: body.description || null,
+				})
+				.where(eq(formsTable.id, formId));
+		}
 
-	await insertUploadElements(formId, body.elements);
+		await tx
+			.update(formElementsTable)
+			.set({ isDeleted: true })
+			.where(eq(formElementsTable.formId, formId));
+
+		await insertUploadElements(tx, formId, body.elements);
+	});
+}
+
+// Points condition rules at new element IDs; unknown sources are left as they are
+export function remapConditionSources(
+	config: ElementConfig,
+	newIds: Map<string, number>,
+): ElementConfig {
+	const conditions = (config as ElementConfig & { _conditions?: ConditionGroup })?._conditions;
+	if (!Array.isArray(conditions?.rules)) return config;
+
+	const remapped = {
+		...config,
+		_conditions: {
+			...conditions,
+			rules: conditions.rules.map((rule) => ({
+				...rule,
+				sourceFieldId: String(newIds.get(String(rule.sourceFieldId)) ?? rule.sourceFieldId),
+			})),
+		},
+	};
+	return remapped;
 }
 
 function normalizeElement(
@@ -338,7 +370,7 @@ function assignLogic(
 	}
 }
 
-async function insertUploadElements(formId: number, elements: UploadElement[]) {
+async function insertUploadElements(tx: DbTransaction, formId: number, elements: UploadElement[]) {
 	let position = 0;
 	const nameCounts: Record<string, number> = {};
 	const nameToDbId: Record<string, number> = {};
@@ -355,7 +387,7 @@ async function insertUploadElements(formId: number, elements: UploadElement[]) {
 			const type = element.type as ElementType;
 			const isField = fieldTypes.includes(type);
 			const name = element.id || (isField ? generateName(type) : null);
-			const result = await db.insert(formElementsTable).values({
+			const result = await tx.insert(formElementsTable).values({
 				formId,
 				type,
 				position: position.toFixed(5),
@@ -385,10 +417,11 @@ async function insertUploadElements(formId: number, elements: UploadElement[]) {
 	}
 
 	await insertElements(elements);
-	await applyConditionUpdates(conditionUpdates, nameToDbId);
+	await applyConditionUpdates(tx, conditionUpdates, nameToDbId);
 }
 
 async function applyConditionUpdates(
+	tx: DbTransaction,
 	conditionUpdates: ConditionUpdate[],
 	nameToDbId: Record<string, number>,
 ) {
@@ -401,12 +434,12 @@ async function applyConditionUpdates(
 
 		if (!conditionGroup) continue;
 
-		const existing = await db.query.formElementsTable.findFirst({
+		const existing = await tx.query.formElementsTable.findFirst({
 			where: eq(formElementsTable.id, update.dbId),
 		});
 		if (!existing) continue;
 
-		await db
+		await tx
 			.update(formElementsTable)
 			.set({ config: { ...(existing.config as object), _conditions: conditionGroup } as ElementConfig })
 			.where(eq(formElementsTable.id, update.dbId));

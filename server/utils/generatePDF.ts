@@ -105,6 +105,7 @@ export async function generateSubmissionPDF(token: string): Promise<Buffer> {
 
 	// Determine base URL
 	const baseUrl = process.env.BASE_URL || "http://localhost:3000";
+	const printUrl = new URL(`/print/${token}`, baseUrl);
 
 	const browser = await puppeteer.launch({
 		headless: true,
@@ -115,14 +116,31 @@ export async function generateSubmissionPDF(token: string): Promise<Buffer> {
 		const page = await browser.newPage();
 
 		await page.setExtraHTTPHeaders({
-			"X-Puppeteer-Secret": process.env.PUPPETEER_SECRET || "",
 			"Accept-Language": "he-IL,he;q=0.9",
 		});
 
+		// Send the secret only to our own origin. Redirect hops are intercepted separately,
+		// so it doesn't follow a redirect to another host.
+		await page.setRequestInterception(true);
+		page.on("request", (request) => {
+			const isOwnOrigin = request.url().startsWith(`${printUrl.origin}/`);
+			const headers = isOwnOrigin
+				? { ...request.headers(), "x-puppeteer-secret": process.env.PUPPETEER_SECRET || "" }
+				: undefined;
+
+			// Rejects when the page closes while the request is still pending
+			request.continue({ headers }).catch(() => {});
+		});
+
 		// Navigate to print view
-		await page.goto(`${baseUrl}/print/${token}`, {
+		const response = await page.goto(printUrl.href, {
 			waitUntil: "networkidle0",
 		});
+
+		// Never render (and cache) an error or login page
+		if (!response?.ok() || new URL(page.url()).pathname !== printUrl.pathname) {
+			throw new Error(`Print page failed to load: HTTP ${response?.status()} at ${page.url()}`);
+		}
 
 		// Wait for fonts to be loaded
 

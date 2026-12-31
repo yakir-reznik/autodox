@@ -13,6 +13,13 @@ export default defineEventHandler(async (event) => {
 		});
 	}
 
+	if (typeof name !== "string" || typeof email !== "string" || typeof password !== "string") {
+		throw createError({
+			statusCode: 400,
+			statusMessage: "שם, אימייל או סיסמה לא תקינים",
+		});
+	}
+
 	if (password.length < 6) {
 		throw createError({
 			statusCode: 400,

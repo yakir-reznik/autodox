@@ -1,7 +1,7 @@
 import { eq, and, or } from "drizzle-orm"
 import type { H3Event } from "h3"
 import type { UserRole } from "~~/server/db/schema"
-import { formsTable, formSharesTable, submissionsTable, usersTable } from "~~/server/db/schema"
+import { foldersTable, formsTable, formSharesTable, submissionsTable, usersTable } from "~~/server/db/schema"
 import { db } from "~~/server/db"
 
 export type FormPermission =
@@ -35,15 +35,16 @@ export async function requireRoles(event: H3Event, required: UserRole[]) {
 	return session
 }
 
-export async function getUserRole(event: H3Event): Promise<UserRole> {
+export async function requireFolderAccess(event: H3Event, folderId: number) {
 	const session = await requireUserSession(event)
-	const roles = session.user.roles ?? []
-	return roles.includes("admin") ? "admin" : (roles[0] as UserRole)
-}
+	const folder = await db.query.foldersTable.findFirst({ where: eq(foldersTable.id, folderId) })
+	if (!folder) throw createError({ statusCode: 404, message: "Folder not found" })
 
-export async function hasUserRole(event: H3Event, role: UserRole): Promise<boolean> {
-	const session = await getUserSession(event)
-	return session.user?.roles?.includes(role) ?? false
+	const isAdmin = (session.user.roles ?? []).includes("admin")
+	if (!isAdmin && folder.createdBy !== session.user.id) {
+		throw createError({ statusCode: 403, message: "Forbidden" })
+	}
+	return folder
 }
 
 export async function getFormPermissions(
@@ -55,6 +56,15 @@ export async function getFormPermissions(
 	const form = await db.query.formsTable.findFirst({ where: eq(formsTable.id, formId) })
 	if (!form) throw createError({ statusCode: 404, message: "Form not found" })
 
+	return resolveFormPermissions(userId, userEmail, form, isAdmin)
+}
+
+async function resolveFormPermissions(
+	userId: number,
+	userEmail: string | undefined,
+	form: { id: number; createdBy: number },
+	isAdmin: boolean,
+): Promise<Set<FormPermission>> {
 	if (isAdmin || form.createdBy === userId) return new Set(ALL_PERMISSIONS)
 
 	const granteeFilters = [eq(formSharesTable.granteeUserId, userId)]
@@ -62,7 +72,7 @@ export async function getFormPermissions(
 
 	const share = await db.query.formSharesTable.findFirst({
 		where: and(
-			eq(formSharesTable.formId, formId),
+			eq(formSharesTable.formId, form.id),
 			or(...granteeFilters),
 		),
 	})
@@ -88,7 +98,7 @@ export async function requireFormPermission(
 	const form = await db.query.formsTable.findFirst({ where: eq(formsTable.id, formId) })
 	if (!form) throw createError({ statusCode: 404, message: "Form not found" })
 
-	const permissions = await getFormPermissions(session.user.id, session.user.email, formId, isAdmin)
+	const permissions = await resolveFormPermissions(session.user.id, session.user.email, form, isAdmin)
 	if (!permissions.has(perm)) throw createError({ statusCode: 403, message: "Forbidden" })
 
 	return { session, form, permissions }
@@ -112,7 +122,7 @@ export async function requireSubmissionPermission(
 	})
 	if (!form) throw createError({ statusCode: 404, message: "Form not found" })
 
-	const permissions = await getFormPermissions(session.user.id, session.user.email, form.id, isAdmin)
+	const permissions = await resolveFormPermissions(session.user.id, session.user.email, form, isAdmin)
 	if (!permissions.has(perm)) throw createError({ statusCode: 403, message: "Forbidden" })
 
 	return { session, submission, form, permissions }
@@ -136,7 +146,7 @@ export async function requireApiKeyFormPermission(
 	const form = await db.query.formsTable.findFirst({ where: eq(formsTable.id, formId) })
 	if (!form) throw createError({ statusCode: 404, message: "Form not found" })
 
-	const permissions = await getFormPermissions(user.id, user.email, formId, isAdmin)
+	const permissions = await resolveFormPermissions(user.id, user.email, form, isAdmin)
 	if (!permissions.has(perm)) throw createError({ statusCode: 403, message: "Forbidden" })
 
 	return { user, form, permissions }

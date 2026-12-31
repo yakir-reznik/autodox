@@ -18,7 +18,9 @@ export function getScopeKey(
 	byId: Map<string, ElementForValidation>,
 ): string | null {
 	let current = element.parentId ? byId.get(element.parentId) : undefined;
-	while (current) {
+	const visited = new Set<string>();
+	while (current && !visited.has(current.id)) {
+		visited.add(current.id);
 		if (current.type === "repeater") return current.id;
 		current = current.parentId ? byId.get(current.parentId) : undefined;
 	}

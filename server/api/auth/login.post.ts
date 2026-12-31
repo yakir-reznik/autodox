@@ -13,6 +13,13 @@ export default defineEventHandler(async (event) => {
 		});
 	}
 
+	if (typeof email !== "string" || typeof password !== "string") {
+		throw createError({
+			statusCode: 400,
+			statusMessage: "שם משתמש או סיסמה לא תקינים",
+		});
+	}
+
 	// Find user by email
 	const users = await db.select().from(usersTable).where(eq(usersTable.email, email)).limit(1);
 

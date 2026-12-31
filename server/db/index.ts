@@ -7,7 +7,12 @@ export function getDb() {
 	if (!_db) {
 		const config = useRuntimeConfig();
 		_db = drizzle({
-			connection: config.databaseUrl,
+			connection: {
+				uri: config.databaseUrl,
+				supportBigNumbers: true,
+				// Without this mysql2 expands object params into SQL ({ token: 1 } → `token` = 1)
+				stringifyObjects: true,
+			},
 			schema,
 			mode: "default",
 		});

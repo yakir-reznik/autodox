@@ -3,6 +3,7 @@ import { webhookDeliveriesTable, submissionsTable, formsTable } from "~~/server/
 import { eq } from "drizzle-orm";
 import { queuePDFGeneration } from "./pdfQueue";
 import { getSubmissionEntrancesByToken } from "./submissions";
+import { assertSafeWebhookUrl } from "./webhookUrl";
 
 interface WebhookPayload {
 	event: string;
@@ -49,10 +50,13 @@ async function attemptDelivery(
 	requestHeaders: Record<string, string>,
 ): Promise<DeliveryResult> {
 	try {
+		await assertSafeWebhookUrl(webhookUrl);
+
 		const response = await fetch(webhookUrl, {
 			method: "POST",
 			headers: requestHeaders,
 			body: JSON.stringify(payload),
+			redirect: "manual", // a redirect could point to a private address
 			signal: AbortSignal.timeout(30000), // 30 second timeout
 		});
 

@@ -1,6 +1,6 @@
 import { and, count, eq, gte, lte, sql, type SQL } from "drizzle-orm";
 import { db } from "~~/server/db";
-import { formsTable, submissionStatusEnum, submissionsTable } from "~~/server/db/schema";
+import { formsTable, submissionsTable } from "~~/server/db/schema";
 
 export type ReportDateRange = {
 	fromDate: Date;
@@ -106,13 +106,6 @@ export function buildReportConditions(range: ReportDateRange, filters: ReportFil
 	if (filters.isPublic !== undefined) conditions.push(eq(submissionsTable.isPublic, filters.isPublic));
 
 	return conditions;
-}
-
-export function zeroStatusSummary(): ReportStatusSummary {
-	return {
-		...Object.fromEntries(submissionStatusEnum.map((status) => [status, 0])),
-		total: 0,
-	} as ReportStatusSummary;
 }
 
 export async function getOverviewReport(range: ReportDateRange): Promise<OverviewReport> {
