@@ -80,85 +80,65 @@ const requiresToken = computed(() => {
 // Handle password verification
 async function handlePasswordVerified() {
   await refreshForm();
+  await trackFormStart();
 }
 
-// Track form entrance when form loads successfully
-onMounted(async () => {
-  if (form.value && !error.value) {
-    // Skip if password or token is required
-    if (requiresPassword.value || requiresToken.value) {
-      return;
-    }
+const isAlreadyLocked = computed(
+  () => !!form.value && "isLocked" in form.value && !!form.value.isLocked,
+);
+const isArchived = computed(
+  () => !!form.value && "isArchived" in form.value && !!form.value.isArchived,
+);
 
-    // Check if submission is already locked (only available on full form response)
-    if ("isLocked" in form.value && form.value.isLocked) {
-      isAlreadyLocked.value = true;
-      return; // Don't proceed with tracking or prefill
-    }
+// Track form entrance and mark the submission as started
+async function trackFormStart() {
+  if (!form.value || error.value) return;
+  if (requiresPassword.value || requiresToken.value) return;
+  if (isAlreadyLocked.value || isArchived.value) return;
 
-    // Check if submission is archived
-    if ("isArchived" in form.value && form.value.isArchived) {
-      isArchived.value = true;
-      return;
-    }
-
-    try {
-      await $fetch(`/api/forms/${props.formId}/entrances`, {
-        method: "POST",
-        body: {
-          sessionToken: props.token,
-        },
-      });
-    } catch (err) {
-      // Silently fail - entrance tracking shouldn't block form usage
-      console.error("Failed to track form entrance:", err);
-    }
-
-    // Mark submission as started if we have a token and it's not already locked
-    if (props.token && !("isLocked" in form.value && form.value.isLocked)) {
-      try {
-        await $fetch(`/api/submissions/${props.token}/start`, {
-          method: "POST",
-        });
-      } catch (err) {
-        console.error("Failed to mark submission as started:", err);
-      }
-    }
+  try {
+    await $fetch(`/api/forms/${props.formId}/entrances`, {
+      method: "POST",
+      body: {
+        sessionToken: props.token,
+      },
+    });
+  } catch (err) {
+    // Silently fail - entrance tracking shouldn't block form usage
+    console.error("Failed to track form entrance:", err);
   }
 
-  // Apply prefill data if available (only on full form response)
-  if (form.value && "prefillData" in form.value && form.value.prefillData) {
-    Object.entries(form.value.prefillData).forEach(([fieldName, value]) => {
-      // Find element by name and map to clientId
-      const element = allElements.value.find((el) => el.name === fieldName);
-      if (element) {
-        // For repeaters, transform nested data from field names to clientIds
-        if (element.type === "repeater" && Array.isArray(value)) {
-          const children = getDescendantElements(element.clientId);
-          const transformedItems = value.map((item: Record<string, any>) => {
-            const transformedItem: Record<string, any> = {};
-            Object.entries(item).forEach(([childFieldName, childValue]) => {
-              // Find child element by name
-              const childElement = children.find(
-                (c) => c.name === childFieldName,
-              );
-              if (childElement) {
-                transformedItem[childElement.clientId] = childValue;
-              }
-            });
-            return transformedItem;
-          });
-          formData[element.clientId] = transformedItems;
-        } else if (
-          value !== null &&
-          value !== undefined &&
-          value !== "" &&
-          !(Array.isArray(value) && !value.length)
-        ) {
-          formData[element.clientId] = value;
-        }
-      }
-    });
+  if (props.token) {
+    try {
+      await $fetch(`/api/submissions/${props.token}/start`, {
+        method: "POST",
+      });
+    } catch (err) {
+      console.error("Failed to mark submission as started:", err);
+    }
+  }
+}
+
+onMounted(trackFormStart);
+
+const errorContent = computed(() => {
+  switch (error.value?.statusCode) {
+    case 410:
+      return {
+        title: "תוקף הקישור פג",
+        message: "הקישור לטופס אינו בתוקף עוד. יש לפנות לשולח הטופס לקבלת קישור חדש.",
+      };
+    case 400:
+    case 404:
+      return {
+        title: "הטופס לא נמצא",
+        message: "הטופס שאתה מחפש אינו קיים או הוסר.",
+      };
+    default:
+      return {
+        title: "שגיאה בטעינת הטופס",
+        message: "לא הצלחנו לטעון את הטופס. אנא נסה שוב מאוחר יותר.",
+      };
   }
 });
 
@@ -177,8 +157,6 @@ const errors = reactive<Record<string, string>>({});
 // Submission state
 const isSubmitting = ref(false);
 const isSubmitted = ref(false);
-const isAlreadyLocked = ref(false);
-const isArchived = ref(false);
 const submittedToken = ref<string | null>(null);
 const canDownloadPdf = ref(false);
 
@@ -226,6 +204,37 @@ const prefillData = computed(() => {
 });
 provide("prefillData", prefillData);
 
+// Apply prefill data, mapping field names to clientIds
+const prefilledIds = new Set<string>();
+function applyPrefill() {
+  const rootElements = getScopeElements(null);
+
+  for (const [fieldName, value] of Object.entries(prefillData.value)) {
+    const element = rootElements.find((el) => el.name === fieldName);
+    if (!element) continue;
+
+    if (element.type === "repeater" && Array.isArray(value)) {
+      const children = getScopeElements(element.clientId);
+      formData[element.clientId] = value.map((item) => {
+        const transformedItem: Record<string, any> = {};
+        for (const [childName, childValue] of Object.entries(item ?? {})) {
+          const child = children.find((c) => c.name === childName);
+          if (child) transformedItem[child.clientId] = childValue;
+        }
+        return transformedItem;
+      });
+    } else if (
+      value !== null &&
+      value !== undefined &&
+      value !== "" &&
+      !(Array.isArray(value) && !value.length)
+    ) {
+      formData[element.clientId] = value;
+      prefilledIds.add(element.clientId);
+    }
+  }
+}
+
 // Apply default values for elements that don't have prefill data
 function applyDefaults() {
   for (const element of allElements.value) {
@@ -268,12 +277,15 @@ function applyDefaults() {
 watch(
   allElements,
   (elements) => {
-    if (elements.length) applyDefaults();
+    if (!elements.length) return;
+    applyPrefill();
+    applyDefaults();
   },
   { immediate: true },
 );
 
 const LIVE_INTERPOLATION_TYPES = ["text", "email", "phone", "textarea"];
+const lastLiveDefaults: Record<string, string> = {};
 watchEffect(() => {
   for (const element of allElements.value) {
     if (!LIVE_INTERPOLATION_TYPES.includes(element.type)) continue;
@@ -281,12 +293,22 @@ watchEffect(() => {
     if (typeof dv !== "string" || !hasInterpolationTokens(dv)) continue;
     if (element.name && getReferencedTokens(dv).includes(element.name))
       continue;
-    formData[element.clientId] = interpolateRawValues(
+
+    // Keep values that were prefilled or edited by the user
+    const { clientId } = element;
+    const current = formData[clientId];
+    if (prefilledIds.has(clientId)) continue;
+    if (current !== undefined && current !== lastLiveDefaults[clientId])
+      continue;
+
+    const resolved = interpolateRawValues(
       dv,
       allElements.value,
       formData,
       prefillData.value,
     );
+    lastLiveDefaults[clientId] = resolved;
+    formData[clientId] = resolved;
   }
 });
 
@@ -304,22 +326,20 @@ const visibleRootElements = computed(() => {
 });
 
 // Get children of a parent element
-function getChildElements(parentClientId: string): BuilderElement[] {
+function getChildElements(parentClientId: string | null): BuilderElement[] {
   return allElements.value
     .filter((el) => el.parentId === parentClientId)
     .sort((a, b) => a.position - b.position);
 }
 
-function getDescendantElements(parentClientId: string): BuilderElement[] {
-  const descendants: BuilderElement[] = [];
-  const children = getChildElements(parentClientId);
-
-  for (const child of children) {
-    descendants.push(child);
-    descendants.push(...getDescendantElements(child.clientId));
-  }
-
-  return descendants;
+// All nested elements of the root (null) or a repeater, without entering inner repeaters.
+// Field names are unique only within such a scope.
+function getScopeElements(parentClientId: string | null): BuilderElement[] {
+  return getChildElements(parentClientId).flatMap((child) =>
+    child.type === "repeater"
+      ? [child]
+      : [child, ...getScopeElements(child.clientId)],
+  );
 }
 
 // Get visible children of a parent element
@@ -335,6 +355,24 @@ function updateFormData(clientId: string, value: any) {
   // Clear error when value changes
   if (errors[clientId]) {
     delete errors[clientId];
+  }
+}
+
+function isEmptyValue(value: any): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    value === "" ||
+    (Array.isArray(value) && value.length === 0)
+  );
+}
+
+// An invalid pattern set in the builder is treated as no pattern
+function matchesPattern(value: string, pattern: string): boolean {
+  try {
+    return new RegExp(pattern).test(value);
+  } catch {
+    return true;
   }
 }
 
@@ -362,12 +400,8 @@ function validateFieldValue(
 
   // Required validation
   if (element.isRequired || config.validation?.required || conditionRequired) {
-    if (
-      value === undefined ||
-      value === null ||
-      value === "" ||
-      (Array.isArray(value) && value.length === 0)
-    ) {
+    const isUnchecked = element.type === "checkbox" && value === false;
+    if (isEmptyValue(value) || isUnchecked) {
       errors[errorKey] =
         config.validation?.customMessage || "חסר ערך בשדה חובה";
       return false;
@@ -375,7 +409,7 @@ function validateFieldValue(
   }
 
   // Skip further validation if empty and not required
-  if (!value) {
+  if (isEmptyValue(value)) {
     delete errors[errorKey];
     return true;
   }
@@ -421,12 +455,13 @@ function validateFieldValue(
   }
 
   // Pattern validation
-  if (config.validation?.pattern && typeof value === "string") {
-    const regex = new RegExp(config.validation.pattern);
-    if (!regex.test(value)) {
-      errors[errorKey] = config.validation.customMessage || "ערך לא תקין";
-      return false;
-    }
+  if (
+    config.validation?.pattern &&
+    typeof value === "string" &&
+    !matchesPattern(value, config.validation.pattern)
+  ) {
+    errors[errorKey] = config.validation.customMessage || "ערך לא תקין";
+    return false;
   }
 
   delete errors[errorKey];
@@ -662,7 +697,7 @@ async function handleSubmit() {
 
         // For repeaters, transform nested data to use field names
         if (element.type === "repeater" && Array.isArray(value)) {
-          const children = getDescendantElements(clientId);
+          const children = getScopeElements(clientId);
           const transformedItems = value.map((item: Record<string, any>) => {
             const transformedItem: Record<string, any> = {};
             Object.entries(item).forEach(([childClientId, childValue]) => {
@@ -720,7 +755,7 @@ async function handleSubmit() {
       </div>
     </div>
 
-    <!-- Error state (not found) -->
+    <!-- Error state (not found, expired link, etc.) -->
     <div v-else-if="error" class="grid place-items-center min-h-screen">
       <div
         class="form-fill-error-state form-fill-card max-w-160 mx-auto bg-card rounded-lg shadow-md p-8 text-center"
@@ -732,10 +767,10 @@ async function handleSubmit() {
         <h2
           class="form-fill-error-title text-xl font-semibold text-destructive mb-2"
         >
-          הטופס לא נמצא
+          {{ errorContent.title }}
         </h2>
         <p class="form-fill-error-message text-base text-muted-foreground">
-          הטופס שאתה מחפש אינו קיים או הוסר.
+          {{ errorContent.message }}
         </p>
       </div>
     </div>

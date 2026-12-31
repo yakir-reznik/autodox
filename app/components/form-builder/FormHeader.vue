@@ -140,7 +140,6 @@
 		canUndo: false,
 		canRedo: false,
 	});
-	const router = useRouter();
 	const toasts = useToasts();
 
 	// Settings modal state
@@ -177,10 +176,6 @@
 		get: () => props.description,
 		set: (value) => emit("update:description", value),
 	});
-
-	function goBack() {
-		router.push("/forms");
-	}
 
 	async function handleCopyFormId() {
 		if (!props.formId) {

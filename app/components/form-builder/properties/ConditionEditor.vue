@@ -240,7 +240,7 @@ function getValueOptions(source: BuilderElement | undefined) {
 							:model-value="(rule.value as string | number) ?? ''"
 							placeholder="ערך"
 							@update:model-value="
-								updateRule(index, { value: $event ? Number($event) : '' })
+								updateRule(index, { value: $event === '' ? '' : Number($event) })
 							"
 						/>
 						<!-- Default → text input -->

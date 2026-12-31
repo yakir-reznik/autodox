@@ -61,11 +61,7 @@
 	// Initialize on mount if needed
 	onMounted(() => {
 		if (!props.modelValue || props.modelValue.length < minItems.value) {
-			const initialItems: Record<string, any>[] = [];
-			for (let i = 0; i < minItems.value; i++) {
-				initialItems.push({});
-			}
-			emit("update:modelValue", initialItems);
+			emit("update:modelValue", items.value);
 		}
 	});
 

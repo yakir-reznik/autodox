@@ -69,16 +69,21 @@
 			.sort((a: BuilderElement, b: BuilderElement) => a.position - b.position);
 	});
 
-	// Create a map of field names to clientIds for transformation
-	const nameToClientIdMap = computed(() => {
+	// Names are unique per scope: the root (null) or a single repeater.
+	// Maps names of all nested fields, without entering repeaters inside the scope.
+	function getScopeNameMap(parentId: string | null): Record<string, string> {
 		const map: Record<string, string> = {};
-		transformedElements.value.forEach((element) => {
-			if (element.name) {
-				map[element.name] = element.clientId;
+		for (const element of transformedElements.value) {
+			if (element.parentId !== parentId) continue;
+			if (element.name) map[element.name] = element.clientId;
+			if (element.type !== "repeater") {
+				Object.assign(map, getScopeNameMap(element.clientId));
 			}
-		});
+		}
 		return map;
-	});
+	}
+
+	const nameToClientIdMap = computed(() => getScopeNameMap(null));
 
 	// Transform values from field names to clientIds
 	const transformedValues = computed<Record<string, any>>(() => {
@@ -99,14 +104,7 @@
 				const element = transformedElements.value.find((el) => el.clientId === clientId);
 
 				if (element && element.type === "repeater" && Array.isArray(value)) {
-					// Build a name→clientId map scoped to this repeater's children only,
-					// so same-named fields in different repeaters don't collide.
-					const childNameMap: Record<string, string> = {};
-					transformedElements.value
-						.filter((el) => el.parentId === clientId)
-						.forEach((el) => {
-							if (el.name) childNameMap[el.name] = el.clientId;
-						});
+					const childNameMap = getScopeNameMap(clientId);
 
 					result[clientId] = value.map((item: any) => {
 						if (typeof item === "object" && item !== null) {

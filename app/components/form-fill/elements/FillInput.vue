@@ -171,9 +171,12 @@
 			emit("update:modelValue", sanitized);
 			return;
 		}
-		const value =
-			props.element.type === "number" ? parseFloat(target.value) || 0 : target.value;
-		emit("update:modelValue", value);
+		if (props.element.type === "number") {
+			const number = parseFloat(target.value);
+			emit("update:modelValue", isNaN(number) ? "" : number);
+			return;
+		}
+		emit("update:modelValue", target.value);
 	}
 
 	function handlePhoneBlur(event: Event) {

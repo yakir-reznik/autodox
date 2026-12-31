@@ -24,7 +24,7 @@ const alignmentStyle = computed(() => ({
 
 const resolvedHtml = computed(() => {
 	const text = config.value.text || "";
-	const interpolated = interpolateFieldValues(text, allElements?.value ?? [], rootFormData, prefillData.value);
+	const interpolated = interpolateFieldValues(text, allElements?.value ?? [], rootFormData, prefillData.value, { escape: false });
 	return linkifyText(interpolated);
 });
 </script>

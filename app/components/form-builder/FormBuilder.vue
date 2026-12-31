@@ -13,7 +13,7 @@
 			<Icon name="heroicons:exclamation-circle" class="mx-auto h-12 w-12 text-red-500" />
 			<h2 class="mt-4 text-lg font-semibold text-gray-900">Failed to load form</h2>
 			<p class="mt-2 text-sm text-gray-600">{{ loadError }}</p>
-			<BaseButton class="mt-4" @click="$router.push('/forms')"> Back to forms </BaseButton>
+			<BaseButton class="mt-4" @click="$router.push('/manage')"> Back to forms </BaseButton>
 		</div>
 	</div>
 
@@ -97,11 +97,17 @@
 			@update:model-value="conditionModalElementId = $event ? conditionModalElementId : null"
 			@update:conditions="handleConditionUpdate"
 		/>
+
+		<FormBuilderUnsavedChangesModal
+			:model-value="showLeaveModal"
+			@confirm="answerLeave(true)"
+			@update:model-value="answerLeave(false)"
+		/>
 	</div>
 </template>
 
 <script setup lang="ts">
-	import type { BuilderElement, ElementType, ElementConfig } from "~/types/form-builder";
+	import type { BuilderElement, ElementType } from "~/types/form-builder";
 	import { getDefaultConfig } from "~/composables/useElementDefaults";
 
 	interface Props {
@@ -112,6 +118,7 @@
 
 	const {
 		state,
+		revision,
 		selectedElement,
 		rootElements,
 		getChildElements,
@@ -172,82 +179,12 @@
 		}
 	}
 
-	// Watch for title/description/status/theme changes and mark as dirty
-	const initialTitle = ref<string>("");
-	const initialDescription = ref<string>("");
-	const initialStatus = ref<string>("");
-	const initialTheme = ref<string>("");
-
-	watch(
-		() => state.title,
-		(newTitle) => {
-			console.log(
-				"Title changed:",
-				newTitle,
-				"Initial:",
-				initialTitle.value,
-				"FormID:",
-				state.formId,
-			);
-			if (state.formId && newTitle !== initialTitle.value) {
-				console.log("Setting isDirty to true");
-				state.isDirty = true;
-			}
-		},
-	);
-
-	watch(
-		() => state.description,
-		(newDescription) => {
-			console.log(
-				"Description changed:",
-				newDescription,
-				"Initial:",
-				initialDescription.value,
-			);
-			if (state.formId && newDescription !== initialDescription.value) {
-				state.isDirty = true;
-			}
-		},
-	);
-
-	watch(
-		() => state.status,
-		(newStatus) => {
-			console.log("Status changed:", newStatus, "Initial:", initialStatus.value);
-			if (state.formId && newStatus !== initialStatus.value) {
-				state.isDirty = true;
-			}
-		},
-	);
-
-	watch(
-		() => state.theme,
-		(newTheme) => {
-			console.log("Theme changed:", newTheme, "Initial:", initialTheme.value);
-			if (state.formId && newTheme !== initialTheme.value) {
-				state.isDirty = true;
-			}
-		},
-	);
-
-	// Debug watcher for isDirty
-	watch(
-		() => state.isDirty,
-		(value) => {
-			console.log("isDirty changed to:", value);
-		},
-	);
-
-	// Watch for changes and trigger auto-save (skip when duplicates would block save anyway)
-	watch(
-		() => state.isDirty,
-		(isDirty) => {
-			if (isDirty && !hasDuplicates.value) {
-				triggerSave();
-			}
-		},
-	);
+	// Every edit restarts the auto-save timer (skip when duplicates would block save anyway)
+	watch(revision, () => {
+		if (!hasDuplicates.value) {
+			triggerSave();
+		}
+	});
 
 	// Re-trigger auto-save once duplicates are resolved on a dirty form
 	watch(hasDuplicates, (now) => {
@@ -255,6 +192,42 @@
 			triggerSave();
 		}
 	});
+
+	// Save pending changes before leaving; if that fails, let the user decide
+	const showLeaveModal = ref(false);
+	let resolveLeave: ((shouldLeave: boolean) => void) | null = null;
+
+	function askToLeave() {
+		answerLeave(false);
+		showLeaveModal.value = true;
+		return new Promise<boolean>((resolve) => {
+			resolveLeave = resolve;
+		});
+	}
+
+	function answerLeave(shouldLeave: boolean) {
+		showLeaveModal.value = false;
+		resolveLeave?.(shouldLeave);
+		resolveLeave = null;
+	}
+
+	onBeforeRouteLeave(async () => {
+		try {
+			while (state.isDirty) {
+				await forceSave();
+			}
+			return true;
+		} catch {
+			return askToLeave();
+		}
+	});
+
+	function warnBeforeUnload(event: BeforeUnloadEvent) {
+		if (state.isDirty) event.preventDefault();
+	}
+
+	onMounted(() => window.addEventListener("beforeunload", warnBeforeUnload));
+	onUnmounted(() => window.removeEventListener("beforeunload", warnBeforeUnload));
 
 	// Error state
 	const loadError = ref<string | null>(null);
@@ -266,11 +239,6 @@
 			isLoading.value = true;
 			try {
 				await loadForm(props.formId);
-				// Store initial values to track changes
-				initialTitle.value = state.title;
-				initialDescription.value = state.description;
-				initialStatus.value = state.status;
-				initialTheme.value = state.theme;
 			} catch (error) {
 				console.error("Failed to load form:", error);
 				loadError.value = error instanceof Error ? error.message : "Failed to load form";

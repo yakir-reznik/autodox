@@ -5,6 +5,7 @@ import type {
 	ElementConfig,
 	FormWithElements,
 	HistoryEntry,
+	SaveElementsResponse,
 	ConditionGroup,
 } from "~/types/form-builder";
 import { isFieldElement } from "./useElementDefaults";
@@ -70,6 +71,32 @@ export function useFormBuilder() {
 		isSaving: false,
 		lastSavedAt: null,
 		saveError: null,
+	});
+
+	// Bumped on every change, so a finished save can tell whether newer edits exist
+	const revision = ref(0);
+	let activeSave: Promise<void> | null = null;
+
+	// clientId -> server id. Undo snapshots taken before a save still hold null ids.
+	const savedIds = new Map<string, number>();
+
+	function markDirty() {
+		revision.value++;
+		state.isDirty = true;
+	}
+
+	function getMetadata() {
+		const { title, description, status, theme } = state;
+		return { title, description, status, theme };
+	}
+
+	let lastSavedMetadata = getMetadata();
+
+	watch(getMetadata, (metadata) => {
+		const hasChanged = (Object.keys(metadata) as (keyof typeof metadata)[]).some(
+			(key) => metadata[key] !== lastSavedMetadata[key]
+		);
+		if (hasChanged) markDirty();
 	});
 
 	// History management for undo/redo (only structural changes: add/remove/move/reorder/duplicate)
@@ -159,7 +186,7 @@ export function useFormBuilder() {
 		};
 
 		state.elements.push(newElement);
-		state.isDirty = true;
+		markDirty();
 		state.selectedElementId = newElement.clientId;
 
 		return newElement;
@@ -187,7 +214,7 @@ export function useFormBuilder() {
 		const index = state.elements.findIndex((el) => el.clientId === clientId);
 		if (index !== -1) {
 			state.elements.splice(index, 1);
-			state.isDirty = true;
+			markDirty();
 
 			if (state.selectedElementId === clientId) {
 				state.selectedElementId = null;
@@ -214,22 +241,7 @@ export function useFormBuilder() {
 		const element = state.elements.find((el) => el.clientId === clientId);
 		if (element) {
 			Object.assign(element, updates);
-			state.isDirty = true;
-		}
-	}
-
-	function moveElement(
-		clientId: string,
-		newPosition: number,
-		newParentId: string | null = null
-	) {
-		recordHistory();
-
-		const element = state.elements.find((el) => el.clientId === clientId);
-		if (element) {
-			element.position = newPosition;
-			element.parentId = newParentId;
-			state.isDirty = true;
+			markDirty();
 		}
 	}
 
@@ -253,7 +265,7 @@ export function useFormBuilder() {
 		const newPosition = getPositionBetween(afterElement || null, nextElement);
 
 		const newElement = cloneElementTree(element, element.parentId, newPosition);
-		state.isDirty = true;
+		markDirty();
 		state.selectedElementId = newElement.clientId;
 
 		return newElement;
@@ -303,7 +315,19 @@ export function useFormBuilder() {
 		newOrder: BuilderElement[],
 		parentId: string | null = null
 	) {
-		recordHistory();
+		// addElement follows a palette drop and records the undo step itself.
+		const isPaletteDrop = newOrder.some((el) => !el.clientId);
+
+		if (!isPaletteDrop) {
+			// A cross-container drag also reports the source list, already up to date by then.
+			const siblings = parentId ? getChildElements(parentId) : rootElements.value;
+			const isUnchanged =
+				siblings.length === newOrder.length &&
+				siblings.every((el, index) => el.clientId === newOrder[index]?.clientId);
+			if (isUnchanged) return;
+
+			recordHistory();
+		}
 
 		// Update positions based on new order
 		newOrder.forEach((element, index) => {
@@ -313,7 +337,7 @@ export function useFormBuilder() {
 				el.parentId = parentId;
 			}
 		});
-		state.isDirty = true;
+		markDirty();
 	}
 
 	// API operations
@@ -388,13 +412,25 @@ export function useFormBuilder() {
 			}
 		}
 
+		lastSavedMetadata = getMetadata();
 		state.isDirty = false;
 		state.lastSavedAt = new Date();
 	}
 
+	// Saves run one at a time: overlapping PUTs would insert new elements twice.
 	async function save(): Promise<void> {
+		while (activeSave) {
+			await activeSave.catch(() => {});
+		}
 		if (!state.isDirty && state.formId) return;
 
+		activeSave = performSave().finally(() => {
+			activeSave = null;
+		});
+		return activeSave;
+	}
+
+	async function performSave(): Promise<void> {
 		// Block save when same-scope field names collide — would silently corrupt submission data.
 		if (hasDuplicates.value) {
 			state.saveError = "Duplicate field names";
@@ -411,73 +447,29 @@ export function useFormBuilder() {
 				await createForm();
 			}
 
-			// Update form metadata
+			const savedRevision = revision.value;
+			const metadata = getMetadata();
+			const elements = buildElementsPayload();
+			lastSavedMetadata = metadata;
+
 			await $fetch(`/api/forms/${state.formId}`, {
 				method: "PATCH",
-				body: {
-					title: state.title,
-					description: state.description,
-					status: state.status,
-					theme: state.theme,
-					updatedBy: 1, // TODO: Get from auth
-				},
+				body: metadata,
 			});
 
-			// Build clientId to serverId mapping for existing elements
-			const clientIdToServerId = new Map<string, number>();
-			for (const el of state.elements) {
-				if (el.id) {
-					clientIdToServerId.set(el.clientId, el.id);
-				}
+			const { mapping } = await $fetch<Pick<SaveElementsResponse, "mapping">>(
+				`/api/forms/${state.formId}/elements`,
+				{ method: "PUT", body: { elements } }
+			);
+
+			for (const [clientId, id] of Object.entries(mapping)) {
+				savedIds.set(clientId, id);
 			}
+			applySavedIds(state.elements);
 
-			// Prepare elements for API
-			const elementsPayload = state.elements.map((el) => {
-				const config = { ...el.config };
-
-				// Embed conditions into config, mapping clientIds to serverIds
-				if (el.conditions?.enabled && el.conditions.rules.length > 0) {
-					(config as Record<string, unknown>)._conditions = {
-						...el.conditions,
-						rules: el.conditions.rules.map((rule) => ({
-							...rule,
-							sourceFieldId: String(
-								clientIdToServerId.get(rule.sourceFieldId) ?? rule.sourceFieldId
-							),
-						})),
-					};
-				}
-
-				return {
-					id: el.id,
-					tempId: el.id ? undefined : el.clientId,
-					type: el.type,
-					position: el.position.toFixed(5),
-					parentId: el.parentId
-						? clientIdToServerId.get(el.parentId) || el.parentId
-						: null,
-					name: el.name,
-					config,
-					isRequired: el.isRequired,
-				};
-			});
-
-			// Save elements
-			const response = await $fetch(`/api/forms/${state.formId}/elements`, {
-				method: "PUT",
-				body: { elements: elementsPayload },
-			});
-
-			// Update local elements with real IDs
-			const { mapping } = response as { mapping: Record<string, number> };
-			for (const [tempId, realId] of Object.entries(mapping)) {
-				const el = state.elements.find((e) => e.clientId === tempId);
-				if (el) {
-					el.id = realId;
-				}
+			if (revision.value === savedRevision) {
+				state.isDirty = false;
 			}
-
-			state.isDirty = false;
 			state.lastSavedAt = new Date();
 		} catch (error) {
 			state.saveError =
@@ -488,15 +480,61 @@ export function useFormBuilder() {
 		}
 	}
 
+	function buildElementsPayload() {
+		const clientIdToServerId = new Map<string, number>();
+		for (const el of state.elements) {
+			if (el.id) {
+				clientIdToServerId.set(el.clientId, el.id);
+			}
+		}
+
+		return state.elements.map((el) => {
+			const config = { ...el.config };
+
+			// Embed conditions into config, mapping clientIds to serverIds
+			if (el.conditions?.enabled && el.conditions.rules.length > 0) {
+				(config as Record<string, unknown>)._conditions = {
+					...el.conditions,
+					rules: el.conditions.rules.map((rule) => ({
+						...rule,
+						sourceFieldId: String(
+							clientIdToServerId.get(rule.sourceFieldId) ?? rule.sourceFieldId
+						),
+					})),
+				};
+			}
+
+			return {
+				id: el.id,
+				tempId: el.id ? undefined : el.clientId,
+				type: el.type,
+				position: el.position.toFixed(5),
+				parentId: el.parentId
+					? clientIdToServerId.get(el.parentId) || el.parentId
+					: null,
+				name: el.name,
+				config,
+				isRequired: el.isRequired,
+			};
+		});
+	}
+
+	function applySavedIds(elements: BuilderElement[]) {
+		for (const el of elements) {
+			el.id ??= savedIds.get(el.clientId) ?? null;
+		}
+	}
+
 	// Undo/Redo operations
 	function performUndo() {
 		const snapshot = history.undo(getSnapshot());
 		if (!snapshot) return;
 
 		isUndoRedoOperation.value = true;
+		applySavedIds(snapshot.elements);
 		state.elements = snapshot.elements;
 		state.selectedElementId = snapshot.selectedElementId;
-		state.isDirty = true;
+		markDirty();
 		isUndoRedoOperation.value = false;
 	}
 
@@ -505,9 +543,10 @@ export function useFormBuilder() {
 		if (!snapshot) return;
 
 		isUndoRedoOperation.value = true;
+		applySavedIds(snapshot.elements);
 		state.elements = snapshot.elements;
 		state.selectedElementId = snapshot.selectedElementId;
-		state.isDirty = true;
+		markDirty();
 		isUndoRedoOperation.value = false;
 	}
 
@@ -518,6 +557,7 @@ export function useFormBuilder() {
 		state.description = "";
 		state.status = "draft";
 		state.theme = "lightning";
+		lastSavedMetadata = getMetadata();
 		state.permissions = null;
 		state.elements = [];
 		state.selectedElementId = null;
@@ -530,6 +570,7 @@ export function useFormBuilder() {
 
 	return {
 		state,
+		revision,
 		selectedElement,
 		rootElements,
 		getChildElements,
@@ -538,7 +579,6 @@ export function useFormBuilder() {
 		addElement,
 		removeElement,
 		updateElement,
-		moveElement,
 		selectElement,
 		duplicateElement,
 		reorderElements,

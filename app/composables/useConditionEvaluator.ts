@@ -47,7 +47,10 @@ export function useConditionEvaluator(
 
 	function evaluateRule(rule: Rule, sourceHidden: boolean): boolean {
 		if (sourceHidden) return rule.operator === "is_empty";
-		return evaluateOperator(rule.operator, formData[rule.sourceFieldId], rule.value);
+
+		const isCheckbox = elementMap.value.get(rule.sourceFieldId)?.type === "checkbox";
+		const fieldValue = formData[rule.sourceFieldId] ?? (isCheckbox ? false : undefined);
+		return evaluateOperator(rule.operator, fieldValue, rule.value);
 	}
 
 	// Tracks elements currently being evaluated to prevent infinite loops from circular references

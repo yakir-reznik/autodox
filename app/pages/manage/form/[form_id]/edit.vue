@@ -10,13 +10,6 @@
 		});
 	}
 
-	// Prevent leaving with unsaved changes
-	onBeforeRouteLeave((to, from, next) => {
-		// The FormBuilder component handles the dirty state internally
-		// For now, we'll allow navigation
-		next();
-	});
-
 	definePageMeta({
 		layout: "management-panel",
 		removePadding: true,

@@ -88,15 +88,18 @@ function resolveToken(
 	return null;
 }
 
+// Pass `escape: false` only when the result is escaped afterwards (e.g. by linkifyText)
 export function interpolateFieldValues(
 	text: string,
 	elements: BuilderElement[],
 	formData: Record<string, any>,
 	prefillData: Record<string, any> = {},
+	{ escape = true } = {},
 ): string {
 	return text.replace(TOKEN_REGEX, (match, fieldName: string) => {
 		const resolved = resolveToken(fieldName, elements, formData, prefillData);
-		return resolved !== null ? escapeHtml(resolved) : match;
+		if (resolved === null) return match;
+		return escape ? escapeHtml(resolved) : resolved;
 	});
 }
 

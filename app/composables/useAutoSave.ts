@@ -14,30 +14,15 @@ export function useAutoSave(options: AutoSaveOptions) {
 	const pendingTimeout = ref<ReturnType<typeof setTimeout> | null>(null);
 
 	function triggerSave() {
-		// Clear existing timeout
 		if (pendingTimeout.value) {
 			clearTimeout(pendingTimeout.value);
 		}
 
 		status.value = "pending";
 
-		pendingTimeout.value = setTimeout(async () => {
-			status.value = "saving";
-			try {
-				await onSave();
-				status.value = "saved";
-				lastSavedAt.value = new Date();
-
-				// Reset to idle after showing "saved" for a moment
-				setTimeout(() => {
-					if (status.value === "saved") {
-						status.value = "idle";
-					}
-				}, 2000);
-			} catch (error) {
-				status.value = "error";
-				onError?.(error as Error);
-			}
+		pendingTimeout.value = setTimeout(() => {
+			// Errors are already reported through onError; the next edit retries.
+			forceSave().catch(() => {});
 		}, debounceMs);
 	}
 
@@ -54,8 +39,14 @@ export function useAutoSave(options: AutoSaveOptions) {
 		status.value = "saving";
 		try {
 			await onSave();
-			status.value = "saved";
 			lastSavedAt.value = new Date();
+
+			// Edits made during the save already scheduled the next one
+			if (pendingTimeout.value) {
+				status.value = "pending";
+				return;
+			}
+			status.value = "saved";
 
 			setTimeout(() => {
 				if (status.value === "saved") {

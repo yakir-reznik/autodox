@@ -1,6 +1,5 @@
 <script setup lang="ts">
 	import type { BuilderElement } from "~/types/form-builder";
-	import { isFieldElement } from "~/composables/useElementDefaults";
 	import FillInput from "./elements/FillInput.vue";
 	import FillTextarea from "./elements/FillTextarea.vue";
 	import FillSelection from "./elements/FillSelection.vue";
@@ -34,9 +33,6 @@
 		"update:modelValue": [value: any];
 		blur: [];
 	}>();
-
-	// Determine if this element is an input field
-	const isField = computed(() => isFieldElement(props.element.type));
 
 	// Get the component name for this element type
 	function getFillComponent(type: string) {

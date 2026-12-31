@@ -1,26 +1,15 @@
 <script setup lang="ts">
-	const toasts = useToasts();
+	const contactEmail = "contact@autodox.co.il";
 
 	const form = reactive({
 		name: "",
-		email: "",
 		message: "",
 	});
 
-	const submitted = ref(false);
-
 	function handleSubmit() {
-		if (!form.name || !form.email || !form.message) return;
-		submitted.value = true;
-		toasts.add({
-			title: "ההודעה נשלחה בהצלחה!",
-			subtitle: "נחזור אליך בהקדם.",
-			theme: "notice",
-		});
-		form.name = "";
-		form.email = "";
-		form.message = "";
-		setTimeout(() => (submitted.value = false), 3000);
+		const subject = encodeURIComponent(`פנייה מ-${form.name}`);
+		const body = encodeURIComponent(form.message);
+		window.location.href = `mailto:${contactEmail}?subject=${subject}&body=${body}`;
 	}
 </script>
 
@@ -45,7 +34,7 @@
 						<div class="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10">
 							<Icon name="heroicons:envelope" class="h-5 w-5 text-blue-500" />
 						</div>
-						<span class="text-sm">contact@autodox.co.il</span>
+						<a :href="`mailto:${contactEmail}`" class="text-sm" dir="ltr">{{ contactEmail }}</a>
 					</div>
 				</div>
 
@@ -59,17 +48,6 @@
 							required
 							class="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition-colors focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
 							placeholder="השם שלך"
-						/>
-					</div>
-					<div>
-						<label class="mb-1.5 block text-sm font-medium text-slate-300">אימייל</label>
-						<input
-							v-model="form.email"
-							type="email"
-							required
-							class="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition-colors focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-							placeholder="your@email.com"
-							dir="ltr"
 						/>
 					</div>
 					<div>
@@ -89,7 +67,7 @@
 						class="w-full rounded-xl!"
 					>
 						<Icon name="heroicons:paper-airplane" class="h-5 w-5" />
-						שלח הודעה
+						פתיחה באפליקציית המייל
 					</BaseButton>
 				</form>
 			</div>

@@ -267,24 +267,6 @@
 					@start="isDragging = true"
 					@end="isDragging = false"
 				>
-					<!-- <template #header>
-						<Transition name="expand">
-							<div
-								v-if="isDragging && children.length > 0"
-								class="expand-wrap"
-								:style="isGrid ? { gridColumn: '1 / -1' } : undefined"
-							>
-								<div
-									class="expand-inner mb-3 flex items-center justify-center rounded border-2 border-dashed border-blue-200 bg-white/60 py-2 text-xs font-medium text-blue-300 pointer-events-none"
-								>
-									<Icon name="heroicons:arrow-down-tray" class="me-1 h-4 w-4" />
-									שחרר כאן כדי להוסיף לתחילת
-									{{ element.type === "repeater" ? "שדה החזרה" : "המקטע" }}
-								</div>
-							</div>
-						</Transition>
-					</template> -->
-
 					<template #item="{ element: child, index }">
 						<ElementWrapper
 							:key="child.clientId"
@@ -319,45 +301,9 @@
 								}}
 							</p>
 						</div>
-						<!-- <Transition name="expand">
-							<div
-								v-if="children.length > 0 && isDragging"
-								class="expand-wrap"
-								:style="isGrid ? { gridColumn: '1 / -1' } : undefined"
-							>
-								<div
-									class="expand-inner mt-3 flex items-center justify-center rounded border-2 border-dashed border-blue-200 bg-white/60 py-2 text-xs font-medium text-blue-300 pointer-events-none"
-								>
-									<Icon name="heroicons:arrow-up-tray" class="me-1 h-4 w-4" />
-									שחרר כאן כדי להוסיף לסוף
-									{{ element.type === "repeater" ? "שדה החזרה" : "המקטע" }}
-								</div>
-							</div>
-						</Transition> -->
 					</template>
 				</draggable>
 			</div>
 		</div>
 	</div>
 </template>
-
-<style lang="css">
-	.expand-wrap {
-		display: grid;
-		grid-template-rows: 1fr;
-		transition:
-			grid-template-rows 200ms ease,
-			opacity 500ms ease;
-	}
-
-	.expand-inner {
-		overflow: hidden;
-		min-height: 0;
-	}
-
-	.expand-enter-from,
-	.expand-leave-to {
-		grid-template-rows: 0fr;
-		opacity: 0;
-	}
-</style>
