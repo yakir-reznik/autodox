@@ -1,7 +1,6 @@
 import {
 	int,
 	mysqlTable,
-	serial,
 	varchar,
 	text,
 	json,

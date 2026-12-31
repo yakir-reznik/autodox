@@ -10,15 +10,7 @@ export default defineNuxtRouteMiddleware(async (to, from) => {
 	const roles = user.value?.roles ?? [];
 
 	// Public routes that don't require authentication
-	const publicRoutes = [
-		"/",
-		"/login",
-		"/signup",
-		"/homepage/1",
-		"/homepage/2",
-		"/homepage/3",
-		"/homepage/4",
-	];
+	const publicRoutes = ["/", "/login", "/signup"];
 
 	// Routes that start with /fill are also public
 	if (to.path.startsWith("/fill/")) {
