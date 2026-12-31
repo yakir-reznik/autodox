@@ -1,3 +1,13 @@
+export const submissionStatuses = [
+	"pending",
+	"in_progress",
+	"submitted",
+	"locked",
+	"expired",
+] as const;
+
+export type SubmissionStatus = (typeof submissionStatuses)[number];
+
 export interface Submission {
 	id: number;
 	name: string | null;
@@ -8,7 +18,7 @@ export interface Submission {
 	externalId: string | null;
 	createdByUserId: number | null;
 	expiresAt: string;
-	status: "pending" | "in_progress" | "submitted" | "locked" | "expired";
+	status: SubmissionStatus;
 	submissionData: Record<string, unknown> | null;
 	createdAt: string;
 	startedAt: string | null;
@@ -39,7 +49,7 @@ export type FormEntrance = {
 
 export type FormEntranceDeviceType = "mobile" | "tablet" | "desktop" | "unknown";
 
-export const statusColors: Record<string, string> = {
+export const statusColors: Record<SubmissionStatus, string> = {
 	pending: "bg-gray-100 text-gray-800",
 	in_progress: "bg-blue-100 text-blue-800",
 	submitted: "bg-green-100 text-green-800",
@@ -47,7 +57,7 @@ export const statusColors: Record<string, string> = {
 	expired: "bg-orange-100 text-orange-800",
 };
 
-export const statusLabels: Record<string, string> = {
+export const statusLabels: Record<SubmissionStatus, string> = {
 	pending: "ממתין",
 	in_progress: "בתהליך",
 	submitted: "הוגש",

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-	import type { FormPerformanceRow, SubmissionStatusSummary } from "~/types/reports";
+	import { statusColors, statusLabels, submissionStatuses } from "~/types/Submission";
+	import type { FormPerformanceRow } from "~/types/reports";
 
 	useHead({ title: "ביצועי טפסים - Autodox" });
 
@@ -13,35 +14,8 @@
 		],
 	});
 
-	type Status = Extract<keyof SubmissionStatusSummary, "pending" | "in_progress" | "submitted" | "locked" | "expired">;
-
-	const statuses: Status[] = ["pending", "in_progress", "submitted", "locked", "expired"];
-	const statusLabels = {
-		pending: "ממתין",
-		in_progress: "בתהליך",
-		submitted: "הוגש",
-		locked: "נעול",
-		expired: "פג תוקף",
-	};
-	const statusColors = {
-		pending: "bg-gray-100 text-gray-800",
-		in_progress: "bg-blue-100 text-blue-800",
-		submitted: "bg-green-100 text-green-800",
-		locked: "bg-red-100 text-red-800",
-		expired: "bg-orange-100 text-orange-800",
-	};
-
-	const {
-		selectedPreset,
-		fromDate,
-		toDate,
-		appliedFrom,
-		appliedTo,
-		rangeError,
-		canApply,
-		applyPreset,
-		applyFilters,
-	} = useReportDateRange();
+	const dateRange = useReportDateRange();
+	const { appliedFrom, appliedTo } = dateRange;
 
 	const { data: rows, pending } = await useFetch<FormPerformanceRow[]>(
 		"/api/admin/reports/forms-performance",
@@ -60,76 +34,12 @@
 		"desc",
 	);
 
-	const totals = computed(() =>
-		reportRows.value.reduce(
-			(acc, row) => {
-				for (const status of statuses) acc[status] += row[status];
-				acc.total += row.total;
-				acc.startedCount += row.startedCount;
-				acc.submittedCount += row.submittedCount;
-				return acc;
-			},
-			{
-				pending: 0,
-				in_progress: 0,
-				submitted: 0,
-				locked: 0,
-				expired: 0,
-				total: 0,
-				startedCount: 0,
-				submittedCount: 0,
-			},
-		),
-	);
-
-	const totalCompletionRate = computed(() =>
-		totals.value.total > 0 ? (totals.value.submittedCount / totals.value.total) * 100 : 0,
-	);
-
-	function formatPercent(value: number) {
-		return `${value.toFixed(1).replace(".0", "")}%`;
-	}
-
-	function formatDuration(seconds: number | null) {
-		if (seconds == null) return "-";
-		if (seconds < 60) return `${seconds} שנ׳`;
-		const minutes = Math.round(seconds / 60);
-		if (minutes < 60) return `${minutes} דק׳`;
-		const hours = Math.floor(minutes / 60);
-		const rest = minutes % 60;
-		return rest ? `${hours} שע׳ ${rest} דק׳` : `${hours} שע׳`;
-	}
+	const totals = computed(() => sumReportRows(reportRows.value));
 </script>
 
 <template>
 	<main>
-		<div class="bg-white rounded-lg shadow p-4 mb-6">
-			<div class="flex flex-wrap items-end gap-4">
-				<div class="flex flex-col gap-1">
-					<label class="text-sm font-medium text-gray-700">טווח מהיר</label>
-					<UiSelect v-model="selectedPreset" @update:model-value="applyPreset(selectedPreset)">
-						<UiSelectTrigger class="w-48 bg-white">
-							<UiSelectValue placeholder="בחר טווח" />
-						</UiSelectTrigger>
-						<UiSelectContent>
-							<UiSelectItem v-for="preset in reportDatePresets" :key="preset.value" :value="preset.value">
-								{{ preset.label }}
-							</UiSelectItem>
-						</UiSelectContent>
-					</UiSelect>
-				</div>
-				<div class="flex flex-col gap-1">
-					<label class="text-sm font-medium text-gray-700">מתאריך</label>
-					<input v-model="fromDate" type="date" class="rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500" />
-				</div>
-				<div class="flex flex-col gap-1">
-					<label class="text-sm font-medium text-gray-700">עד תאריך</label>
-					<input v-model="toDate" type="date" class="rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500" />
-				</div>
-				<BaseButton variant="primary" :disabled="!canApply" @click="applyFilters">החל</BaseButton>
-			</div>
-			<p v-if="rangeError" class="mt-2 text-sm text-red-600">{{ rangeError }}</p>
-		</div>
+		<ReportsDateFilter :range="dateRange" class="mb-6" @apply="dateRange.applyFilters" />
 
 		<div v-if="pending" class="flex items-center justify-center py-12">
 			<Icon name="svg-spinners:ring-resize" class="h-8 w-8 text-blue-500" />
@@ -154,7 +64,7 @@
 								<Icon :name="sortIcon('formId')" class="h-4 w-4" />
 							</button>
 						</th>
-						<th v-for="status in statuses" :key="status" class="px-4 py-3 text-center">
+						<th v-for="status in submissionStatuses" :key="status" class="px-4 py-3 text-center">
 							<button class="inline-flex items-center gap-1" @click="sortBy(status)">
 								<span :class="['inline-flex rounded-full px-2 py-0.5 text-xs font-medium', statusColors[status]]">
 									{{ statusLabels[status] }}
@@ -198,25 +108,25 @@
 					<tr v-for="row in sortedRows" :key="row.formId" class="hover:bg-gray-50">
 						<td class="px-4 py-3 font-medium text-gray-900">{{ row.formName }}</td>
 						<td class="px-4 py-3 text-gray-500">{{ row.formId }}</td>
-						<td v-for="status in statuses" :key="status" class="px-4 py-3 text-center text-gray-700">
+						<td v-for="status in submissionStatuses" :key="status" class="px-4 py-3 text-center text-gray-700">
 							{{ row[status] }}
 						</td>
 						<td class="px-4 py-3 text-center text-gray-700">{{ row.startedCount }}</td>
 						<td class="px-4 py-3 text-center text-gray-700">{{ row.submittedCount }}</td>
-						<td class="px-4 py-3 text-center text-gray-700">{{ formatPercent(row.completionRate) }}</td>
-						<td class="px-4 py-3 text-center text-gray-700">{{ formatDuration(row.avgFillTimeSeconds) }}</td>
+						<td class="px-4 py-3 text-center text-gray-700">{{ formatReportPercent(row.completionRate) }}</td>
+						<td class="px-4 py-3 text-center text-gray-700">{{ formatReportDuration(row.avgFillTimeSeconds) }}</td>
 						<td class="px-4 py-3 text-center font-semibold text-gray-900">{{ row.total }}</td>
 					</tr>
 				</tbody>
 				<tfoot class="bg-gray-50">
 					<tr class="font-semibold text-gray-900">
 						<td class="px-4 py-3" colspan="2">סה״כ</td>
-						<td v-for="status in statuses" :key="status" class="px-4 py-3 text-center">
+						<td v-for="status in submissionStatuses" :key="status" class="px-4 py-3 text-center">
 							{{ totals[status] }}
 						</td>
 						<td class="px-4 py-3 text-center">{{ totals.startedCount }}</td>
 						<td class="px-4 py-3 text-center">{{ totals.submittedCount }}</td>
-						<td class="px-4 py-3 text-center">{{ formatPercent(totalCompletionRate) }}</td>
+						<td class="px-4 py-3 text-center">{{ formatReportPercent(totals.completionRate) }}</td>
 						<td class="px-4 py-3 text-center">-</td>
 						<td class="px-4 py-3 text-center">{{ totals.total }}</td>
 					</tr>

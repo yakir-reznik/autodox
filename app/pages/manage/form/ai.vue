@@ -196,7 +196,10 @@
 	const redirectSeconds = ref(5);
 	const aiGeneratingMessageIndex = ref(0);
 	const aiPollIntervalMs = 2000;
+	const aiMaxFailedPolls = 5;
 	const aiGeneratingMessageIntervalMs = 8000;
+	let disposed = false;
+	let aiFailedPolls = 0;
 	let aiPollTimer: ReturnType<typeof setTimeout> | null = null;
 	let aiRedirectTimer: ReturnType<typeof setInterval> | null = null;
 	let aiGeneratingMessageTimer: ReturnType<typeof setInterval> | null = null;
@@ -278,6 +281,8 @@
 				method: "POST",
 				body,
 			});
+			if (disposed) return;
+
 			aiTaskId.value = response.taskId;
 			applyAiTaskStatus({
 				taskId: response.taskId,
@@ -287,6 +292,8 @@
 			});
 			startAiTaskPolling(response.taskId);
 		} catch (e: any) {
+			if (disposed) return;
+
 			const data = e.data?.data;
 			aiError.value = getAiImportErrorMessage(e);
 			aiValidationErrors.value = data?.errors || [];
@@ -312,6 +319,7 @@
 
 	function startAiTaskPolling(taskId: string) {
 		clearAiPollTimer();
+		aiFailedPolls = 0;
 		void pollAiTask(taskId);
 	}
 
@@ -320,20 +328,32 @@
 
 		try {
 			const task = await $fetch<AiFormImportTaskStatusResponse>(`/api/forms/ai-import/${taskId}`);
+			if (disposed) return;
+
+			aiFailedPolls = 0;
 			applyAiTaskStatus(task);
-
-			if (isTerminalAiStatus(task.status)) return;
-
-			aiPollTimer = setTimeout(() => {
-				void pollAiTask(taskId);
-			}, aiPollIntervalMs);
+			if (!isTerminalAiStatus(task.status)) scheduleAiPoll(taskId);
 		} catch (e: any) {
+			if (disposed) return;
+
+			aiFailedPolls++;
+			if (aiFailedPolls < aiMaxFailedPolls) {
+				scheduleAiPoll(taskId);
+				return;
+			}
+
 			aiError.value = getAiImportErrorMessage(e);
 			aiStatus.value = "failed";
 			aiLoading.value = false;
 			clearAiPollTimer();
 			clearGeneratingMessageTimer();
 		}
+	}
+
+	function scheduleAiPoll(taskId: string) {
+		aiPollTimer = setTimeout(() => {
+			void pollAiTask(taskId);
+		}, aiPollIntervalMs);
 	}
 
 	function applyAiTaskStatus(task: AiFormImportTaskStatusResponse) {
@@ -497,6 +517,7 @@
 	}
 
 	onBeforeUnmount(() => {
+		disposed = true;
 		clearAiPollTimer();
 		clearRedirectTimer();
 		clearGeneratingMessageTimer();

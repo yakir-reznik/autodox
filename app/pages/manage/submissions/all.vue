@@ -77,7 +77,7 @@
 						</UiSelectTrigger>
 						<UiSelectContent>
 							<UiSelectItem :value="ALL_STATUSES_VALUE">כל הסטטוסים</UiSelectItem>
-							<UiSelectItem v-for="status in statuses" :key="status" :value="status">
+							<UiSelectItem v-for="status in submissionStatuses" :key="status" :value="status">
 								{{ statusLabels[status] }}
 							</UiSelectItem>
 						</UiSelectContent>
@@ -109,18 +109,10 @@
 </template>
 
 <script setup lang="ts">
-	import type { Submission } from "~/types/Submission";
+	import { type Submission, statusLabels, submissionStatuses } from "~/types/Submission";
 
 	const ALL_FORMS_VALUE = "all";
 	const ALL_STATUSES_VALUE = "all";
-	const statuses = ["pending", "in_progress", "submitted", "locked", "expired"] as const;
-	const statusLabels = {
-		pending: "ממתין",
-		in_progress: "בתהליך",
-		submitted: "הוגש",
-		locked: "נעול",
-		expired: "פג תוקף",
-	};
 
 	definePageMeta({
 		layout: "management-panel",

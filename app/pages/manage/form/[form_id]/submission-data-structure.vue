@@ -93,7 +93,6 @@
 </template>
 
 <script setup lang="ts">
-	import { ArrowRight } from "lucide-vue-next";
 	import type { FormWithElements } from "~/types/form-builder";
 	import type { ElementType } from "~~/server/db/schema";
 

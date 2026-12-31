@@ -23,8 +23,6 @@
 		created: [];
 	}>();
 
-	const toasts = useToasts();
-
 	const isOpen = computed({
 		get: () => props.modelValue,
 		set: (value) => emit("update:modelValue", value),

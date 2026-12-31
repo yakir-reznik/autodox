@@ -249,56 +249,11 @@
 			</table>
 		</div>
 
-		<!-- Pagination -->
-		<div
-			v-if="pagination && pagination.totalPages > 1"
-			class="mt-6 flex items-center justify-between"
-		>
-			<div class="text-sm text-gray-600">
-				עמוד
-				<span class="font-medium">{{ pagination.page }}</span>
-				מתוך
-				<span class="font-medium">{{ pagination.totalPages }}</span>
-				(סה״כ:
-				<span class="font-medium">{{ pagination.total }}</span>
-				הגשות)
-			</div>
-
-			<div class="flex gap-2">
-				<BaseButton
-					variant="secondary"
-					size="sm"
-					:disabled="!pagination.hasPreviousPage"
-					@click="handlePreviousPage"
-				>
-					<Icon name="heroicons:arrow-right" class="h-4 w-4" />
-					הקודם
-				</BaseButton>
-
-				<div class="flex gap-1">
-					<UiButton
-						v-for="(pg, index) in paginationPages"
-						:key="`${pg}-${index}`"
-						:disabled="pg === '...'"
-						:variant="pg === pagination.page ? 'default' : 'outline'"
-						size="sm"
-						@click="pg !== '...' && goToPage(Number(pg))"
-					>
-						{{ pg }}
-					</UiButton>
-				</div>
-
-				<BaseButton
-					variant="secondary"
-					size="sm"
-					:disabled="!pagination.hasNextPage"
-					@click="handleNextPage"
-				>
-					הבא
-					<Icon name="heroicons:arrow-left" class="h-4 w-4" />
-				</BaseButton>
-			</div>
-		</div>
+		<FormListPagination
+			v-model:page="page"
+			:pagination="pagination"
+			entity-label="הגשות"
+		/>
 	</template>
 
 	<!-- Rename Modal -->
@@ -325,80 +280,16 @@
 			</UiDialogFooter>
 		</UiDialogContent>
 	</UiDialog>
-
-	<!-- JSON Modal -->
-	<div
-		v-if="showJsonModal && selectedSubmission"
-		class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50"
-	>
-		<div class="relative w-full max-w-3xl rounded-lg bg-white shadow-xl">
-			<div class="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-				<h2 class="text-lg font-medium text-gray-900">
-					Submission Data (ID: {{ selectedSubmission.id }})
-				</h2>
-				<button @click="closeJsonModal" class="text-gray-400 hover:text-gray-600">
-					<Icon name="heroicons:x-mark" class="h-6 w-6" />
-				</button>
-			</div>
-
-			<div class="max-h-96 overflow-y-auto p-6">
-				<div dir="ltr" class="rounded-lg bg-gray-50 p-4 font-mono text-sm text-left">
-					<pre class="whitespace-pre-wrap wrap-break-word text-gray-800">{{
-						JSON.stringify(selectedSubmission.submissionData, null, 2)
-					}}</pre>
-				</div>
-			</div>
-
-			<div class="flex gap-3 border-t border-gray-200 px-6 py-4">
-				<BaseCopyButton
-					variant="primary"
-					:text="JSON.stringify(selectedSubmission.submissionData, null, 2)"
-				>
-					Copy JSON
-					<template #copied>Copied!</template>
-				</BaseCopyButton>
-				<BaseButton variant="secondary" @click="closeJsonModal"> Close </BaseButton>
-			</div>
-		</div>
-	</div>
 </template>
 
 <script setup lang="ts">
-	type Submission = {
-		id: number;
-		name: string | null;
-		token: string;
-		formId: number;
-		externalId: string | null;
-		prefillData: Record<string, unknown> | null;
-		additionalData: Record<string, unknown> | null;
-		createdByUserId: number | null;
-		expiresAt: string;
-		status: "pending" | "in_progress" | "submitted" | "locked" | "expired";
-		isPublic: boolean;
-		isArchived: boolean;
-		archivedAt: string | null;
-		submissionData: Record<string, unknown> | null;
-		createdAt: string;
-		startedAt: string | null;
-		submittedAt: string | null;
-		lockedAt: string | null;
-		formTitle?: string;
-	};
+	import type { FormListPaginationInfo } from "~/types/FormListItem";
+	import { type Submission, statusColors, statusLabels } from "~/types/Submission";
 
-	type PaginationInfo = {
-		page: number;
-		limit: number;
-		total: number;
-		totalPages: number;
-		hasNextPage: boolean;
-		hasPreviousPage: boolean;
-	};
-
-	const props = withDefaults(
+	withDefaults(
 		defineProps<{
-			submissions: Submission[];
-			pagination?: PaginationInfo;
+			submissions: (Submission & { formTitle?: string })[];
+			pagination?: FormListPaginationInfo;
 			pending: boolean;
 			error: any;
 			showFormColumn?: boolean;
@@ -417,30 +308,12 @@
 
 	const toasts = useToasts();
 
-	const selectedSubmission = ref<Submission | null>(null);
-	const showJsonModal = ref(false);
 	const downloadingPdfs = ref<Set<string>>(new Set());
 
 	const showRenameModal = ref(false);
 	const renameTarget = ref<Submission | null>(null);
 	const renameName = ref("");
 	const renaming = ref(false);
-
-	const statusColors = {
-		pending: "bg-gray-100 text-gray-800",
-		in_progress: "bg-blue-100 text-blue-800",
-		submitted: "bg-green-100 text-green-800",
-		locked: "bg-red-100 text-red-800",
-		expired: "bg-orange-100 text-orange-800",
-	};
-
-	const statusLabels = {
-		pending: "ממתין",
-		in_progress: "בתהליך",
-		submitted: "הוגש",
-		locked: "נעול",
-		expired: "פג תוקף",
-	};
 
 	function formatDate(dateString: string) {
 		return new Date(dateString).toLocaleDateString("he-IL", {
@@ -450,16 +323,6 @@
 			hour: "2-digit",
 			minute: "2-digit",
 		});
-	}
-
-	function openJsonModal(submission: Submission) {
-		selectedSubmission.value = submission;
-		showJsonModal.value = true;
-	}
-
-	function closeJsonModal() {
-		showJsonModal.value = false;
-		selectedSubmission.value = null;
 	}
 
 	function openFillUrl(formId: number, token: string) {
@@ -515,22 +378,6 @@
 		}
 	}
 
-	function handlePreviousPage() {
-		if (props.pagination?.hasPreviousPage) {
-			page.value--;
-		}
-	}
-
-	function handleNextPage() {
-		if (props.pagination?.hasNextPage) {
-			page.value++;
-		}
-	}
-
-	function goToPage(p: number) {
-		page.value = p;
-	}
-
 	function openRenameModal(submission: Submission) {
 		renameTarget.value = submission;
 		renameName.value = submission.name ?? "";
@@ -559,36 +406,4 @@
 		await $fetch(`/api/submissions/${submission.token}/archive`, { method: "PATCH" });
 		emit("refresh");
 	}
-
-	const paginationPages = computed(() => {
-		if (!props.pagination) return [];
-		const totalPages = props.pagination.totalPages;
-		const currentPageNum = props.pagination.page;
-		const pages: (number | string)[] = [];
-
-		pages.push(1);
-
-		const start = Math.max(2, currentPageNum - 1);
-		const end = Math.min(totalPages - 1, currentPageNum + 1);
-
-		if (start > 2) {
-			pages.push("...");
-		}
-
-		for (let i = start; i <= end; i++) {
-			if (i !== 1 && i !== totalPages) {
-				pages.push(i);
-			}
-		}
-
-		if (end < totalPages - 1) {
-			pages.push("...");
-		}
-
-		if (totalPages > 1 && !pages.includes(totalPages)) {
-			pages.push(totalPages);
-		}
-
-		return pages;
-	});
 </script>

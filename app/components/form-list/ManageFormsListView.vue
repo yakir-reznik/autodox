@@ -91,14 +91,18 @@
 					v-else-if="forms.length === 0"
 					class="rounded-lg border-2 border-dashed border-gray-300 bg-white p-12 text-center"
 				>
-					<Icon name="heroicons:document-magnifying-glass" class="mx-auto h-12 w-12 text-gray-400" />
+					<Icon :name="emptyState.icon" class="mx-auto h-12 w-12 text-gray-400" />
 					<h3 class="mt-4 text-lg font-medium text-gray-900">
-						{{ hasActiveFilters ? "לא נמצאו טפסים" : "אין טפסים" }}
+						{{ emptyState.title }}
 					</h3>
 					<p class="mt-2 text-gray-500">
-						{{ hasActiveFilters ? "נסה לשנות את החיפוש או הסינון." : "התחל ליצור את הטופס הראשון שלך." }}
+						{{ emptyState.description }}
 					</p>
-					<NuxtLink v-if="!hasActiveFilters" to="/manage/form/new" class="mt-6 inline-block">
+					<NuxtLink
+						v-if="!hasActiveFilters && !sharedWithMeOnly"
+						to="/manage/form/new"
+						class="mt-6 inline-block"
+					>
 						<BaseButton variant="primary">
 							<Icon name="heroicons:plus" class="h-5 w-5" />
 							יצירת טופס
@@ -301,6 +305,7 @@
 		v-model="showSettingsModal"
 		:form-id="settingsForm.id"
 		:permissions="settingsForm.permissions"
+		@saved="refresh()"
 	/>
 </template>
 
@@ -402,6 +407,28 @@
 	const hasActiveFilters = computed(
 		() => Boolean(searchQuery.value.trim()) || statusFilter.value !== "all",
 	);
+
+	const emptyState = computed(() => {
+		if (hasActiveFilters.value) {
+			return {
+				icon: "heroicons:document-magnifying-glass",
+				title: "לא נמצאו טפסים",
+				description: "נסה לשנות את החיפוש או הסינון.",
+			};
+		}
+		if (props.sharedWithMeOnly) {
+			return {
+				icon: "heroicons:users",
+				title: "אין טפסים משותפים",
+				description: "עדיין לא שותפו איתך טפסים.",
+			};
+		}
+		return {
+			icon: "heroicons:document-magnifying-glass",
+			title: "אין טפסים",
+			description: "התחל ליצור את הטופס הראשון שלך.",
+		};
+	});
 
 	watch(searchQuery, (value) => {
 		currentPage.value = 1;
@@ -531,6 +558,7 @@
 			await refresh();
 		} catch (error) {
 			console.error("Failed to duplicate form:", error);
+			toasts.add({ title: "שכפול הטופס נכשל", theme: "error", duration: 3000 });
 		}
 	}
 
@@ -549,6 +577,7 @@
 			await refresh();
 		} catch (error) {
 			console.error("Failed to delete form:", error);
+			toasts.add({ title: "מחיקת הטופס נכשלה", theme: "error", duration: 3000 });
 		}
 	}
 
@@ -575,6 +604,7 @@
 			await refresh();
 		} catch (error) {
 			console.error("Failed to change form status:", error);
+			toasts.add({ title: "שינוי סטטוס הטופס נכשל", theme: "error", duration: 3000 });
 		}
 	}
 
@@ -602,6 +632,7 @@
 			await refresh();
 		} catch (error) {
 			console.error("Failed to move form:", error);
+			toasts.add({ title: "העברת הטופס נכשלה", theme: "error", duration: 3000 });
 		}
 	}
 

@@ -11,9 +11,5 @@ definePageMeta({
 </script>
 
 <template>
-  <!-- Card view -->
-  <!-- <FormListManageFormsView /> -->
-
-  <!-- List view -->
   <FormListManageFormsListView />
 </template>

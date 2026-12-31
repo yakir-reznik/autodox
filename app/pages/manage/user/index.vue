@@ -73,7 +73,7 @@
 				<UiCardContent>
 					<div class="grid grid-cols-2 gap-4">
 						<NuxtLink
-							to="/forms"
+							to="/manage"
 							class="rounded-md border p-4 text-center transition-colors hover:bg-muted"
 						>
 							<div class="text-3xl font-bold">
@@ -285,8 +285,7 @@
 		],
 	});
 
-	const { clear, fetch: fetchSession } = useUserSession();
-	const router = useRouter();
+	const { fetch: fetchSession } = useUserSession();
 	const toasts = useToasts();
 
 	const { data: profile, refresh } = await useFetch("/api/user/profile");
@@ -410,12 +409,6 @@
 		} finally {
 			disconnecting.value = false;
 		}
-	}
-
-	async function handleLogout() {
-		await $fetch("/api/auth/logout", { method: "POST" });
-		await clear();
-		router.push("/login");
 	}
 
 	useHead({ title: "פרופיל משתמש - Autodox" });

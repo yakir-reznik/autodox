@@ -4,7 +4,7 @@
 		<header class="bg-white shadow">
 			<div class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
 				<div class="flex items-center gap-4">
-					<NuxtLink :to="isUpdatingMode ? `/manage/form/${formId}/edit` : '/forms'">
+					<NuxtLink :to="isUpdatingMode ? `/manage/form/${formId}/edit` : '/manage'">
 						<BaseButton variant="secondary" size="sm">
 							<Icon name="heroicons:arrow-left" class="h-5 w-5" />
 						</BaseButton>

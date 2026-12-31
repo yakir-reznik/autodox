@@ -11,5 +11,5 @@
 </script>
 
 <template>
-	<FormListManageFormsView shared-with-me-only />
+	<FormListManageFormsListView shared-with-me-only />
 </template>
